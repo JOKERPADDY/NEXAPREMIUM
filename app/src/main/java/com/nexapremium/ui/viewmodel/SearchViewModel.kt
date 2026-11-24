@@ -114,10 +114,11 @@ class SearchViewModel @Inject constructor(
             _uiState.value = SearchUiState.Loading
             searchRepository.search(query)
                 .onSuccess { response ->
-                    val items = response.items.orEmpty().ifEmpty {
+                    val rawItems = response.items.orEmpty().ifEmpty {
                         response.data?.items.orEmpty()
                     }
-                    publishResults(items)
+                    val filteredItems = com.nexapremium.data.filter.KenyanContentFilter.filterSearchResults(query, rawItems)
+                    publishResults(filteredItems)
                 }
                 .onFailure { error ->
                     val normalizedQuery = query.trim().lowercase()
@@ -129,8 +130,9 @@ class SearchViewModel @Inject constructor(
                             item.tags?.mapNotNull { tag -> tag.name }?.joinToString(" ")
                         ).any { it.contains(normalizedQuery, ignoreCase = true) }
                     }
-                    if (cachedMatches.isNotEmpty()) {
-                        publishResults(cachedMatches, fromCache = true)
+                    val filteredItems = com.nexapremium.data.filter.KenyanContentFilter.filterSearchResults(query, cachedMatches)
+                    if (filteredItems.isNotEmpty()) {
+                        publishResults(filteredItems, fromCache = true)
                     } else {
                         _uiState.value = SearchUiState.Error(error.message ?: "Search failed")
                     }

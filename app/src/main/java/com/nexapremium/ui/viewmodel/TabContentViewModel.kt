@@ -288,6 +288,25 @@ class TabContentViewModel @AssistedInject constructor(
             )
         }
 
+        // 3. "Kenyan Movies & Series 🇰🇪" Row
+        val kenyanList = com.nexapremium.data.filter.KenyanContentFilter.getCuratedKenyanList()
+        if (kenyanList.isNotEmpty()) {
+            sectionItemsRepository.cacheSection("Kenyan Movies & Series 🇰🇪", kenyanList)
+            sectionItemsRepository.cacheSection("Kenyan Content", kenyanList)
+            sectionItemsRepository.cacheSection("Kenyan", kenyanList)
+            mutableBlocks.removeAll { it.blockId == "kenyan_content_block" }
+            val insertIndex = (2).coerceAtMost(mutableBlocks.size)
+            mutableBlocks.add(
+                insertIndex,
+                HomeBlockDto(
+                    blockId = "kenyan_content_block",
+                    title = "Kenyan Movies & Series 🇰🇪",
+                    layout = "carousel",
+                    items = kenyanList
+                )
+            )
+        }
+
         return content.copy(blocks = mutableBlocks)
     }
 

@@ -35,8 +35,16 @@ class SectionItemsViewModel @Inject constructor(
 
     fun load(title: String) {
         _title.value = title
+        val norm = title.lowercase()
+        val cached = sectionItemsRepository.getSectionItemsExact(title).orEmpty().ifEmpty {
+            if (norm.contains("kenya") || norm.contains("kenyan")) {
+                val isSeriesOnly = norm.contains("series")
+                val isMovieOnly = norm.contains("movie")
+                com.nexapremium.data.filter.KenyanContentFilter.getCuratedKenyanList(isSeriesOnly = isSeriesOnly, isMovieOnly = isMovieOnly)
+            } else emptyList()
+        }
         _items.value = FamilyContentFilter.filter(
-            sectionItemsRepository.getSectionItemsExact(title).orEmpty(),
+            cached,
             familyModeRepository.enabled.value
         )
     }

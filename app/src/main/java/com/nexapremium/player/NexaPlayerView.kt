@@ -5,19 +5,26 @@ import android.content.Context
 import android.media.AudioManager
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -25,7 +32,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
@@ -36,9 +46,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -52,6 +67,13 @@ import com.nexapremium.R
 import com.nexapremium.data.api.model.CaptionItemDto
 import com.nexapremium.data.api.model.MediaSourceDto
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import com.nexapremium.ui.components.TvIconButton
 import com.nexapremium.ui.components.isTelevisionDevice
 import com.nexapremium.ui.components.tvFocusOutline
@@ -134,6 +156,7 @@ fun NexaPlayerView(
     onBackClick: () -> Unit,
     onQualitySelected: ((MediaSourceDto) -> Unit)? = null,
     onNextEpisodeClick: (() -> Unit)? = null,
+    onPreviousEpisodeClick: (() -> Unit)? = null,
     onSkipIntroClick: (() -> Unit)? = null,
     introDurationMs: Long = 85_000L,
     onProgressChanged: ((Long, Long) -> Unit)? = null,
@@ -180,6 +203,110 @@ fun NexaPlayerView(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showSkipIntro by remember { mutableStateOf(true) }
     var selectedCaption by remember { mutableStateOf<CaptionItemDto?>(null) }
+    var subtitleTrack by remember { mutableStateOf(SubtitleTrack.EMPTY) }
+
+    val prefs = remember { context.getSharedPreferences("nexapremium_playback_preferences", Context.MODE_PRIVATE) }
+    var subtitleFontSize by remember { mutableIntStateOf(prefs.getInt("subtitle_font_size", 18)) }
+    var subtitleTextColor by remember { mutableLongStateOf(prefs.getLong("subtitle_text_color", 0xFFFFFFFFL)) }
+    var subtitleBgColor by remember { mutableLongStateOf(prefs.getLong("subtitle_bg_color", 0xBF000000L)) }
+    var subtitlePosition by remember { mutableFloatStateOf(prefs.getFloat("subtitle_position", 0f)) }
+    var subtitleShadowEnabled by remember { mutableStateOf(prefs.getBoolean("subtitle_shadow_enabled", true)) }
+    var subtitleBackgroundEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean(
+                "subtitle_background_enabled",
+                prefs.contains("subtitle_bg_color") && prefs.getLong("subtitle_bg_color", 0L) != 0L
+            )
+        )
+    }
+
+    fun updateSubtitleFontSize(size: Int) {
+        subtitleFontSize = size
+        prefs.edit().putInt("subtitle_font_size", size).apply()
+    }
+
+    fun updateSubtitleTextColor(color: Long) {
+        subtitleTextColor = color
+        prefs.edit().putLong("subtitle_text_color", color).apply()
+    }
+
+    fun updateSubtitlePosition(position: Float) {
+        subtitlePosition = position
+        prefs.edit().putFloat("subtitle_position", position).apply()
+    }
+
+    fun updateSubtitleShadow(enabled: Boolean) {
+        subtitleShadowEnabled = enabled
+        prefs.edit().putBoolean("subtitle_shadow_enabled", enabled).apply()
+    }
+
+    fun updateSubtitleBackground(enabled: Boolean) {
+        subtitleBackgroundEnabled = enabled
+        prefs.edit().putBoolean("subtitle_background_enabled", enabled).apply()
+    }
+
+    LaunchedEffect(captions, sources) {
+        Log.d("NexaSubtitle", "captions updated: count=${captions.size}")
+        if (captions.isNotEmpty()) {
+            val defaultCap = captions.firstOrNull {
+                it.language.equals("en", ignoreCase = true) || it.label?.contains("english", ignoreCase = true) == true
+            } ?: captions.firstOrNull {
+                it.language.equals(Locale.getDefault().language, ignoreCase = true)
+            } ?: captions.firstOrNull()
+            selectedCaption = defaultCap
+            Log.d("NexaSubtitle", "selectedCaption set to: ${defaultCap?.label} (${defaultCap?.url})")
+        } else {
+            selectedCaption = null
+        }
+    }
+
+    LaunchedEffect(selectedCaption) {
+        val cap = selectedCaption
+        if (cap?.url.isNullOrBlank()) {
+            subtitleTrack = SubtitleTrack.EMPTY
+            Log.d("NexaSubtitle", "selectedCaption URL is null or blank")
+            return@LaunchedEffect
+        }
+        Log.d("NexaSubtitle", "Starting fetch for subtitle URL: ${cap?.url}")
+        subtitleTrack = SubtitleTrack.EMPTY
+        try {
+            val track = withContext(Dispatchers.IO) {
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .build()
+                val reqBuilder = Request.Builder().url(cap.url!!)
+                reqBuilder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                reqBuilder.header("Referer", "https://themoviebox.xyz")
+                cap.requestHeaders?.forEach { (k, v) ->
+                    reqBuilder.header(k, v)
+                }
+                client.newCall(reqBuilder.build()).execute().use { response ->
+                    Log.d("NexaSubtitle", "Fetch HTTP response code: ${response.code}")
+                    if (response.isSuccessful) {
+                        val parsed = response.body?.byteStream()?.use { stream ->
+                            SRTSubtitleParser.parse(stream)
+                        }.orEmpty()
+                        Log.d("NexaSubtitle", "Parsed ${parsed.size} cues successfully")
+                        SubtitleTrack.fromSorted(parsed)
+                    } else {
+                        Log.e("NexaSubtitle", "Fetch failed: code=${response.code}, message=${response.message}")
+                        SubtitleTrack.EMPTY
+                    }
+                }
+            }
+            subtitleTrack = track
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("NexaSubtitle", "Exception during subtitle fetch", e)
+            subtitleTrack = SubtitleTrack.EMPTY
+        }
+    }
+
+    val currentSubText = remember(currentPositionState.longValue, subtitleTrack) {
+        subtitleTrack.textAt(currentPositionState.longValue)
+    }
     val playerFocusRequester = remember { FocusRequester() }
     val playFocusRequester = remember { FocusRequester() }
 
@@ -201,11 +328,17 @@ fun NexaPlayerView(
     }
 
     LaunchedEffect(playerFocusRequester) {
-        playerFocusRequester.requestFocus()
+        delay(50)
+        runCatching { playerFocusRequester.requestFocus() }
     }
     LaunchedEffect(showControls, sources.isNotEmpty()) {
-        if (showControls && sources.isNotEmpty()) playFocusRequester.requestFocus()
-        else playerFocusRequester.requestFocus()
+        if (showControls && sources.isNotEmpty()) {
+            delay(100)
+            runCatching { playFocusRequester.requestFocus() }
+        } else {
+            delay(50)
+            runCatching { playerFocusRequester.requestFocus() }
+        }
     }
 
     DisposableEffect(activity) {
@@ -213,7 +346,9 @@ fun NexaPlayerView(
         val originalScreenBrightness = window?.attributes?.screenBrightness
         onDispose {
             if (window != null && originalScreenBrightness != null) {
-                window.attributes = window.attributes.apply { screenBrightness = originalScreenBrightness }
+                runCatching {
+                    window.attributes = window.attributes.apply { screenBrightness = originalScreenBrightness }
+                }
             }
         }
     }
@@ -308,17 +443,14 @@ fun NexaPlayerView(
         }
     }
 
-    LaunchedEffect(isPlaying) {
-        if (isPlaying || player.isPlaying || player.playbackState == Player.STATE_READY) {
-            playerError = null
-        }
-        while (isPlaying) {
+    LaunchedEffect(player) {
+        while (true) {
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(1L)
             currentPositionState.longValue = pos
             duration = dur
             onProgressChanged?.invoke(pos, dur)
-            delay(1000)
+            delay(250L)
         }
     }
 
@@ -328,6 +460,13 @@ fun NexaPlayerView(
         } else title
     }
 
+    val isInPipMode = activity?.isInPictureInPictureMode == true
+
+    BackHandler(enabled = showSettingsDialog) {
+        showSettingsDialog = false
+        showControls = true
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -335,14 +474,17 @@ fun NexaPlayerView(
             .focusRequester(playerFocusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    resetHideTimer()
-                } else if (event.type != KeyEventType.KeyDown) {
-                    return@onPreviewKeyEvent false
-                }
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                resetHideTimer()
+                val currentPos = player.currentPosition.coerceAtLeast(0L)
+                val safeDuration = if (duration > 0L) duration else Long.MAX_VALUE
+
                 when (event.key) {
                     Key.Back, Key.Escape -> {
-                        if (showControls) {
+                        if (showSettingsDialog) {
+                            showSettingsDialog = false
+                            true
+                        } else if (showControls) {
                             showControls = false
                             true
                         } else {
@@ -350,11 +492,23 @@ fun NexaPlayerView(
                             true
                         }
                     }
-                    Key.MediaPlayPause -> {
+                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
                         if (player.isPlaying) player.pause() else player.play()
                         true
                     }
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                    Key.MediaFastForward -> {
+                        val target = (currentPos + 10_000L).coerceAtMost(safeDuration)
+                        player.seekTo(target)
+                        gestureValue = "+10s"
+                        true
+                    }
+                    Key.MediaRewind -> {
+                        val target = (currentPos - 10_000L).coerceAtLeast(0L)
+                        player.seekTo(target)
+                        gestureValue = "-10s"
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
                         if (!showControls) {
                             showControls = true
                             true
@@ -362,13 +516,17 @@ fun NexaPlayerView(
                     }
                     Key.DirectionLeft -> {
                         if (!showControls) {
-                            player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                            val target = (currentPos - 10_000L).coerceAtLeast(0L)
+                            player.seekTo(target)
+                            gestureValue = "-10s"
                             true
                         } else false
                     }
                     Key.DirectionRight -> {
                         if (!showControls) {
-                            player.seekTo((player.currentPosition + 10_000L).coerceAtMost(duration))
+                            val target = (currentPos + 10_000L).coerceAtMost(safeDuration)
+                            player.seekTo(target)
+                            gestureValue = "+10s"
                             true
                         } else false
                     }
@@ -387,14 +545,18 @@ fun NexaPlayerView(
                     change.consume()
                     val adjustment = -dragAmount / size.height.toFloat()
                     if (change.position.x < size.width / 2f) {
-                        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val maxVolume = runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15).coerceAtLeast(1)
                         volume = (volume + adjustment).coerceIn(0f, 1f)
-                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (volume * maxVolume).toInt(), 0)
+                        runCatching {
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (volume * maxVolume).toInt(), 0)
+                        }
                         gestureValue = "Volume ${(volume * 100).toInt()}%"
                     } else {
                         brightness = (brightness + adjustment).coerceIn(0.02f, 1f)
                         activity?.window?.let { window ->
-                            window.attributes = window.attributes.apply { screenBrightness = brightness }
+                            runCatching {
+                                window.attributes = window.attributes.apply { screenBrightness = brightness }
+                            }
                         }
                         gestureValue = "Brightness ${(brightness * 100).toInt()}%"
                     }
@@ -424,145 +586,172 @@ fun NexaPlayerView(
     ) {
         PlayerTextureView(player = player, resizeMode = resizeMode)
 
-        PlayerGestureToast(gestureValue = gestureValue)
+        if (!isInPipMode) {
+            PlayerGestureToast(gestureValue = gestureValue)
 
-        PlayerStatusOverlays(
-            isBuffering = isBuffering,
-            isServerResolving = isServerResolving,
-            sourcesEmpty = sources.isEmpty(),
-            serverError = serverError,
-            playerError = playerError,
-            isPlaying = isPlaying || player.isPlaying || player.playbackState == Player.STATE_READY,
-            serverOptions = serverOptions,
-            currentQuality = currentQuality,
-            sources = sources,
-            onRetryPlayback = {
-                playerError = null
-                if (onRetryPlaybackState != null) {
-                    onRetryPlaybackState?.invoke()
-                } else {
-                    val currentSrc = sources.firstOrNull { it.effectiveQuality == currentQuality } ?: sources.firstOrNull()
-                    if (currentSrc != null) {
-                        onQualitySelected?.invoke(currentSrc)
+            PlayerStatusOverlays(
+                isBuffering = isBuffering,
+                isServerResolving = isServerResolving,
+                sourcesEmpty = sources.isEmpty(),
+                serverError = serverError,
+                playerError = playerError,
+                isPlaying = isPlaying || player.isPlaying || player.playbackState == Player.STATE_READY,
+                serverOptions = serverOptions,
+                currentQuality = currentQuality,
+                sources = sources,
+                onRetryPlayback = {
+                    playerError = null
+                    if (onRetryPlaybackState != null) {
+                        onRetryPlaybackState?.invoke()
                     } else {
-                        player.prepare()
-                        player.playWhenReady = true
+                        val currentSrc = sources.firstOrNull { it.effectiveQuality == currentQuality } ?: sources.firstOrNull()
+                        if (currentSrc != null) {
+                            onQualitySelected?.invoke(currentSrc)
+                        } else {
+                            player.prepare()
+                            player.playWhenReady = true
+                        }
                     }
                 }
-            }
-        )
+            )
 
-        PlayerSubtitleOverlay(
-            selectedCaption = selectedCaption,
-            activeSubtitleText = activeSubtitleText
-        )
+            PlayerSubtitleOverlay(
+                activeSubtitleText = currentSubText ?: activeSubtitleText,
+                showControls = showControls,
+                fontSizeSp = subtitleFontSize,
+                textColorLong = subtitleTextColor,
+                bgColorLong = subtitleBgColor,
+                position = subtitlePosition,
+                shadowEnabled = subtitleShadowEnabled,
+                backgroundEnabled = subtitleBackgroundEnabled
+            )
 
-        PlayerSkipIntroButton(
-            sourcesNotEmpty = sources.isNotEmpty(),
-            isLocked = isLocked,
-            currentPositionState = currentPositionState,
-            isPlaying = isPlaying,
-            showControls = showControls,
-            onSkipIntro = handleSkipIntro
-        )
+            PlayerSkipIntroButton(
+                sourcesNotEmpty = sources.isNotEmpty(),
+                isLocked = isLocked,
+                currentPositionState = currentPositionState,
+                isPlaying = isPlaying,
+                showControls = showControls,
+                isInPipMode = isInPipMode,
+                onSkipIntro = handleSkipIntro
+            )
 
-        PlayerLockIndicator(
-            isLocked = isLocked,
-            onUnlock = {
-                isLocked = false
-                showControls = true
-            }
-        )
+            PlayerAutoNextOverlay(
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                currentPositionState = currentPositionState,
+                duration = duration,
+                isPlaying = isPlaying,
+                isInPipMode = isInPipMode,
+                onNextEpisodeClick = onNextEpisodeClick
+            )
 
-        if (showControls && !isLocked) {
-            val overlayState = remember(
-                displayTitle, isPlaying, player, sources, captions, availableQualities,
-                currentQuality, currentFitText, resizeMode, selectedCaption, currentSpeed,
-                sleepTimerDeadline, sleepTimerRemainingSeconds, playFocusRequester, duration
-            ) {
-                PlayerOverlayState(
-                    displayTitle = displayTitle,
-                    isPlaying = isPlaying,
-                    player = player,
-                    sources = sources,
-                    captions = captions,
-                    availableQualities = availableQualities,
-                    currentQuality = currentQuality,
-                    currentFitText = currentFitText,
-                    resizeMode = resizeMode,
-                    selectedCaption = selectedCaption,
-                    currentSpeed = currentSpeed,
-                    sleepTimerDeadline = sleepTimerDeadline,
-                    sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
-                    playFocusRequester = playFocusRequester,
-                    duration = duration
+            PlayerLockIndicator(
+                isLocked = isLocked,
+                onUnlock = {
+                    isLocked = false
+                    showControls = true
+                }
+            )
+
+            if (showControls && !isLocked) {
+                val overlayState = remember(
+                    displayTitle, isPlaying, player, sources, captions, availableQualities,
+                    currentQuality, currentFitText, resizeMode, selectedCaption, currentSpeed,
+                    sleepTimerDeadline, sleepTimerRemainingSeconds, playFocusRequester, duration
+                ) {
+                    PlayerOverlayState(
+                        displayTitle = displayTitle,
+                        isPlaying = isPlaying,
+                        player = player,
+                        sources = sources,
+                        captions = captions,
+                        availableQualities = availableQualities,
+                        currentQuality = currentQuality,
+                        currentFitText = currentFitText,
+                        resizeMode = resizeMode,
+                        selectedCaption = selectedCaption,
+                        currentSpeed = currentSpeed,
+                        sleepTimerDeadline = sleepTimerDeadline,
+                        sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
+                        playFocusRequester = playFocusRequester,
+                        duration = duration
+                    )
+                }
+
+                PlayerControlsOverlay(
+                    state = overlayState,
+                    currentPositionState = currentPositionState,
+                    onBackClick = onBackClick,
+                    onCastClick = { showCastDialog = true },
+                    onHelpClick = { showHelpDialog = true },
+                    onSettingsClick = { showSettingsDialog = true },
+                    onLockClick = {
+                        isLocked = true
+                        showControls = false
+                    },
+                    onPlayPauseClick = { if (isPlaying) player.pause() else player.play() },
+                    onRewindClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                    onForwardClick = { player.seekTo((player.currentPosition + 10_000L).coerceAtMost(duration)) },
+                    onSkipIntroClick = handleSkipIntro,
+                    onPictureInPictureClick = onPictureInPictureClick,
+                    onNextEpisodeClick = onNextEpisodeClick,
+                    onPreviousEpisodeClick = onPreviousEpisodeClick,
+                    onResizeModeChange = { newMode, newFitText ->
+                        resizeMode = newMode
+                        currentFitText = newFitText
+                    },
+                    onCaptionSelected = { cap -> selectedCaption = cap },
+                    onSpeedSelected = { speed ->
+                        currentSpeed = speed
+                        player.playbackParameters = PlaybackParameters(speed)
+                        onPlaybackSpeedChanged?.invoke(speed)
+                    },
+                    onSleepTimerSelected = { mins ->
+                        if (mins <= 0) {
+                            sleepTimerDeadline = 0L
+                            sleepTimerRemainingSeconds = 0L
+                        } else {
+                            sleepTimerDeadline = SystemClock.elapsedRealtime() + mins * 60_000L
+                            sleepTimerRemainingSeconds = mins * 60L
+                            gestureValue = "Sleep timer: $mins minutes"
+                        }
+                    },
+                    onQualitySelected = { q ->
+                        currentQuality = q
+                        val matchSource = sources.firstOrNull { it.effectiveQuality == q }
+                        if (matchSource != null) {
+                            onQualitySelected?.invoke(matchSource)
+                        }
+                    },
+                    onSeek = { target -> player.seekTo(target) }
                 )
             }
 
-            PlayerControlsOverlay(
-                state = overlayState,
-                currentPositionState = currentPositionState,
-                onBackClick = onBackClick,
-                onCastClick = { showCastDialog = true },
-                onHelpClick = { showHelpDialog = true },
-                onSettingsClick = { showSettingsDialog = true },
-                onLockClick = {
-                    isLocked = true
-                    showControls = false
-                },
-                onPlayPauseClick = { if (isPlaying) player.pause() else player.play() },
-                onRewindClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) },
-                onForwardClick = { player.seekTo((player.currentPosition + 10_000L).coerceAtMost(duration)) },
-                onSkipIntroClick = handleSkipIntro,
-                onPictureInPictureClick = onPictureInPictureClick,
-                onNextEpisodeClick = onNextEpisodeClick,
-                onResizeModeChange = { newMode, newFitText ->
-                    resizeMode = newMode
-                    currentFitText = newFitText
-                },
-                onCaptionSelected = { cap -> selectedCaption = cap },
-                onSpeedSelected = { speed ->
-                    currentSpeed = speed
-                    player.playbackParameters = PlaybackParameters(speed)
-                    onPlaybackSpeedChanged?.invoke(speed)
-                },
-                onSleepTimerSelected = { mins ->
-                    if (mins <= 0) {
-                        sleepTimerDeadline = 0L
-                        sleepTimerRemainingSeconds = 0L
-                    } else {
-                        sleepTimerDeadline = SystemClock.elapsedRealtime() + mins * 60_000L
-                        sleepTimerRemainingSeconds = mins * 60L
-                        gestureValue = "Sleep timer: $mins minutes"
-                    }
-                },
-                onQualitySelected = { q ->
-                    currentQuality = q
-                    val matchSource = sources.firstOrNull { it.effectiveQuality == q }
-                    if (matchSource != null) {
-                        onQualitySelected?.invoke(matchSource)
-                    }
-                },
-                onSeek = { target -> player.seekTo(target) }
+            PlayerDialogs(
+                showCastDialog = showCastDialog,
+                onDismissCast = { showCastDialog = false },
+                showHelpDialog = showHelpDialog,
+                onDismissHelp = { showHelpDialog = false },
+                showSettingsDialog = showSettingsDialog,
+                onDismissSettings = { showSettingsDialog = false },
+                subtitleFontSize = subtitleFontSize,
+                onSubtitleFontSizeChange = ::updateSubtitleFontSize,
+                subtitleTextColor = subtitleTextColor,
+                onSubtitleTextColorChange = ::updateSubtitleTextColor,
+                subtitlePosition = subtitlePosition,
+                onSubtitlePositionChange = ::updateSubtitlePosition,
+                subtitleShadowEnabled = subtitleShadowEnabled,
+                onSubtitleShadowChange = ::updateSubtitleShadow,
+                subtitleBackgroundEnabled = subtitleBackgroundEnabled,
+                onSubtitleBackgroundChange = ::updateSubtitleBackground
+            )
+        } else if (isBuffering) {
+            CircularProgressIndicator(
+                color = PrimaryRed,
+                modifier = Modifier.align(Alignment.Center)
             )
         }
-
-        PlayerDialogs(
-            showCastDialog = showCastDialog,
-            onDismissCast = { showCastDialog = false },
-            showHelpDialog = showHelpDialog,
-            onDismissHelp = { showHelpDialog = false },
-            showSettingsDialog = showSettingsDialog,
-            onDismissSettings = { showSettingsDialog = false },
-            serverOptions = serverOptions,
-            selectedServerIndex = selectedServerIndex,
-            onServerSelected = onServerSelected,
-            serverHost = serverHost,
-            isServerResolving = isServerResolving,
-            currentQuality = currentQuality,
-            currentSpeed = currentSpeed,
-            currentFitText = currentFitText
-        )
     }
 }
 
@@ -696,24 +885,49 @@ private fun BoxScope.PlayerStatusOverlays(
 
 @Composable
 private fun BoxScope.PlayerSubtitleOverlay(
-    selectedCaption: CaptionItemDto?,
-    activeSubtitleText: String?
+    activeSubtitleText: String?,
+    showControls: Boolean,
+    fontSizeSp: Int,
+    textColorLong: Long,
+    bgColorLong: Long,
+    position: Float,
+    shadowEnabled: Boolean,
+    backgroundEnabled: Boolean
 ) {
-    val activeText = selectedCaption?.label?.let { "[$it subtitle active]" } ?: activeSubtitleText
-    if (!activeText.isNullOrEmpty()) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 90.dp)
-                .background(TranslucentDark, RoundedCornerShape(4.dp))
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-        ) {
-            Text(
-                text = activeText,
-                color = PureWhite,
-                fontSize = 18.sp,
-                style = Typography.bodyLarge
-            )
+    if (!activeSubtitleText.isNullOrEmpty()) {
+        val controlsInset = if (showControls) 84.dp else 20.dp
+        val textColor = Color(textColorLong)
+        val bgColor = if (bgColorLong != 0x00000000L) Color(bgColorLong) else Color(0xBF000000L)
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        bottom = controlsInset + maxHeight * position.coerceIn(0f, 0.65f),
+                        start = 32.dp,
+                        end = 32.dp
+                    )
+                    .then(
+                        if (backgroundEnabled) {
+                            Modifier.background(bgColor, RoundedCornerShape(6.dp))
+                        } else Modifier
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = activeSubtitleText,
+                    color = textColor,
+                    fontSize = fontSizeSp.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    style = Typography.bodyLarge.copy(
+                        shadow = if (shadowEnabled) {
+                            Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(2f, 2f), blurRadius = 4f)
+                        } else null
+                    )
+                )
+            }
         }
     }
 }
@@ -744,8 +958,10 @@ private fun BoxScope.PlayerSkipIntroButton(
     currentPositionState: State<Long>,
     isPlaying: Boolean,
     showControls: Boolean,
+    isInPipMode: Boolean,
     onSkipIntro: () -> Unit
 ) {
+    if (isInPipMode) return
     var showSkipIntro by remember { mutableStateOf(true) }
     val currentPosition = currentPositionState.value
     val isIntroRange = currentPosition in 0L..150_000L
@@ -753,44 +969,164 @@ private fun BoxScope.PlayerSkipIntroButton(
     LaunchedEffect(isIntroRange, isPlaying) {
         if (isIntroRange && isPlaying) {
             showSkipIntro = true
-            delay(3000L)
-            showSkipIntro = false
         }
     }
 
     LaunchedEffect(showControls) {
         if (showControls && isIntroRange) {
             showSkipIntro = true
-            delay(3000L)
-            showSkipIntro = false
         }
     }
 
-    if (sourcesNotEmpty && !isLocked && isIntroRange && showSkipIntro) {
+    if (sourcesNotEmpty && !isLocked && isIntroRange && showSkipIntro && showControls) {
         val skipInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = 100.dp, end = 24.dp)
-                .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
+                .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
                 .clickable(interactionSource = skipInteraction, indication = null) { onSkipIntro() }
                 .tvFocusOutline(skipInteraction, RoundedCornerShape(20.dp))
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.FastForward,
                 contentDescription = "Skip Intro",
                 tint = PureWhite,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
             Text(
-                text = "Skip Intro",
+                text = "Skip Intro (+85s)",
                 color = PureWhite,
                 fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 style = Typography.labelLarge
             )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerAutoNextOverlay(
+    seasonNumber: Int,
+    episodeNumber: Int,
+    currentPositionState: State<Long>,
+    duration: Long,
+    isPlaying: Boolean,
+    isInPipMode: Boolean,
+    onNextEpisodeClick: (() -> Unit)?
+) {
+    if (onNextEpisodeClick == null || seasonNumber <= 0 || episodeNumber <= 0 || duration <= 0L || isInPipMode) {
+        return
+    }
+
+    var isDismissed by remember(seasonNumber, episodeNumber) { mutableStateOf(false) }
+    if (isDismissed) return
+
+    val currentPosition = currentPositionState.value
+    val remainingMs = (duration - currentPosition).coerceAtLeast(0L)
+    val isNearEnd = duration >= 30_000L &&
+                    currentPosition >= 15_000L &&
+                    currentPosition > duration / 2 &&
+                    remainingMs in 1L..15_000L
+
+    var countdownSeconds by remember { mutableIntStateOf(15) }
+
+    LaunchedEffect(isNearEnd, remainingMs) {
+        if (isNearEnd) {
+            val secs = (remainingMs / 1000L).toInt().coerceIn(1, 15)
+            countdownSeconds = secs
+            if (secs <= 1) {
+                delay(800L)
+                onNextEpisodeClick()
+            }
+        }
+    }
+
+    if (isNearEnd) {
+        val playNextInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val cancelInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+
+        Card(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(bottom = 80.dp, end = 24.dp)
+                .width(280.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.88f)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, PrimaryRed.copy(alpha = 0.6f))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "UP NEXT",
+                        color = PrimaryRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${countdownSeconds}s",
+                        color = PureWhite,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "S${seasonNumber} E${episodeNumber + 1}",
+                    color = PureWhite,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Playing next episode automatically...",
+                    color = MutedGray,
+                    fontSize = 12.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(PrimaryRed)
+                            .clickable(interactionSource = playNextInteraction, indication = null) {
+                                onNextEpisodeClick()
+                            }
+                            .tvFocusOutline(playNextInteraction, RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Play Now", color = PureWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DarkSurface)
+                            .clickable(interactionSource = cancelInteraction, indication = null) {
+                                isDismissed = true
+                            }
+                            .tvFocusOutline(cancelInteraction, RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Cancel", color = PureWhite, fontSize = 13.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -837,6 +1173,7 @@ private fun PlayerControlsOverlay(
     onSkipIntroClick: () -> Unit,
     onPictureInPictureClick: (() -> Unit)?,
     onNextEpisodeClick: (() -> Unit)?,
+    onPreviousEpisodeClick: (() -> Unit)?,
     onResizeModeChange: (Int, String) -> Unit,
     onCaptionSelected: (CaptionItemDto?) -> Unit,
     onSpeedSelected: (Float) -> Unit,
@@ -870,6 +1207,7 @@ private fun PlayerControlsOverlay(
             onSkipIntroClick = onSkipIntroClick,
             onPictureInPictureClick = onPictureInPictureClick,
             onNextEpisodeClick = onNextEpisodeClick,
+            onPreviousEpisodeClick = onPreviousEpisodeClick,
             onResizeModeChange = onResizeModeChange,
             onCaptionSelected = onCaptionSelected,
             onSpeedSelected = onSpeedSelected,
@@ -1018,6 +1356,7 @@ private fun BoxScope.PlayerBottomBar(
     onSkipIntroClick: () -> Unit,
     onPictureInPictureClick: (() -> Unit)?,
     onNextEpisodeClick: (() -> Unit)?,
+    onPreviousEpisodeClick: (() -> Unit)?,
     onResizeModeChange: (Int, String) -> Unit,
     onCaptionSelected: (CaptionItemDto?) -> Unit,
     onSpeedSelected: (Float) -> Unit,
@@ -1112,6 +1451,15 @@ private fun BoxScope.PlayerBottomBar(
                         iconSize = 22.dp
                     )
                 }
+                if (onPreviousEpisodeClick != null) {
+                    TvIconButton(
+                        image = Icons.Default.SkipPrevious,
+                        contentDescription = "Previous episode",
+                        onClick = onPreviousEpisodeClick,
+                        buttonSize = 40.dp,
+                        iconSize = 22.dp
+                    )
+                }
                 if (onNextEpisodeClick != null) {
                     TvIconButton(
                         image = Icons.Default.SkipNext,
@@ -1152,9 +1500,16 @@ private fun BoxScope.PlayerBottomBar(
 
                 // Subtitle / Language Selector
                 Box {
+                    val langInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { showLanguageMenu = true }
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = langInteraction,
+                                indication = null
+                            ) { showLanguageMenu = true }
+                            .tvFocusOutline(langInteraction, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
                         Icon(imageVector = Icons.Default.Subtitles, contentDescription = null, tint = PureWhite, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1180,9 +1535,16 @@ private fun BoxScope.PlayerBottomBar(
 
                 // Speed Selector
                 Box {
+                    val speedInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { showSpeedMenu = true }
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = speedInteraction,
+                                indication = null
+                            ) { showSpeedMenu = true }
+                            .tvFocusOutline(speedInteraction, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
                         Icon(imageVector = Icons.Default.Speed, contentDescription = null, tint = PureWhite, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1207,9 +1569,16 @@ private fun BoxScope.PlayerBottomBar(
 
                 // Sleep timer
                 Box {
+                    val timerInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { showSleepTimerMenu = true }
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = timerInteraction,
+                                indication = null
+                            ) { showSleepTimerMenu = true }
+                            .tvFocusOutline(timerInteraction, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
                         Icon(imageVector = Icons.Default.Timer, contentDescription = null, tint = PureWhite, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1247,12 +1616,23 @@ private fun BoxScope.PlayerBottomBar(
 
                 // Quality Selector
                 Box {
-                    Text(
-                        text = state.currentQuality,
-                        color = PureWhite,
-                        fontSize = 12.sp,
-                        modifier = Modifier.clickable { showQualityMenu = true }
-                    )
+                    val qualityInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = qualityInteraction,
+                                indication = null
+                            ) { showQualityMenu = true }
+                            .tvFocusOutline(qualityInteraction, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = state.currentQuality,
+                            color = PureWhite,
+                            fontSize = 12.sp
+                        )
+                    }
                     DropdownMenu(
                         expanded = showQualityMenu,
                         onDismissRequest = { showQualityMenu = false },
@@ -1315,14 +1695,16 @@ private fun PlayerDialogs(
     onDismissHelp: () -> Unit,
     showSettingsDialog: Boolean,
     onDismissSettings: () -> Unit,
-    serverOptions: List<String>,
-    selectedServerIndex: Int,
-    onServerSelected: ((Int) -> Unit)?,
-    serverHost: String,
-    isServerResolving: Boolean,
-    currentQuality: String,
-    currentSpeed: Float,
-    currentFitText: String
+    subtitleFontSize: Int,
+    onSubtitleFontSizeChange: (Int) -> Unit,
+    subtitleTextColor: Long,
+    onSubtitleTextColorChange: (Long) -> Unit,
+    subtitlePosition: Float,
+    onSubtitlePositionChange: (Float) -> Unit,
+    subtitleShadowEnabled: Boolean,
+    onSubtitleShadowChange: (Boolean) -> Unit,
+    subtitleBackgroundEnabled: Boolean,
+    onSubtitleBackgroundChange: (Boolean) -> Unit
 ) {
     if (showCastDialog) {
         AlertDialog(
@@ -1363,56 +1745,273 @@ private fun PlayerDialogs(
     }
 
     if (showSettingsDialog) {
-        var showServerMenu by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = onDismissSettings,
-            containerColor = DarkSurface,
-            title = { Text("Playback Settings", color = PureWhite) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (serverOptions.isNotEmpty() && onServerSelected != null) {
-                        Box {
-                            Text(
-                                text = "Server: ${serverOptions.getOrNull(selectedServerIndex) ?: "Choose server"}  ▾",
-                                color = PureWhite,
-                                fontSize = 13.sp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showServerMenu = true }
-                                    .padding(vertical = 8.dp)
-                            )
-                            DropdownMenu(
-                                expanded = showServerMenu,
-                                onDismissRequest = { showServerMenu = false }
-                            ) {
-                                serverOptions.forEachIndexed { index, option ->
-                                    DropdownMenuItem(
-                                        text = { Text("${index + 1}. $option", maxLines = 1) },
-                                        onClick = {
-                                            showServerMenu = false
-                                            onServerSelected(index)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Text("Active Stream Source: $serverHost", color = PrimaryGreen, fontSize = 12.sp)
-                    if (isServerResolving) {
-                        Text("Connecting to server…", color = MutedGray, fontSize = 12.sp)
-                    }
-                    Text("Selected Quality: $currentQuality", color = PureWhite, fontSize = 13.sp)
-                    Text("Playback Speed: ${currentSpeed}x", color = PureWhite, fontSize = 13.sp)
-                    Text("Aspect Ratio Mode: $currentFitText", color = PureWhite, fontSize = 13.sp)
-                    Text("Hardware Acceleration: Enabled (ExoPlayer)", color = MutedGray, fontSize = 12.sp)
+        SubtitleStylePanel(
+            onDismiss = onDismissSettings,
+            subtitleFontSize = subtitleFontSize,
+            onSubtitleFontSizeChange = onSubtitleFontSizeChange,
+            subtitleTextColor = subtitleTextColor,
+            onSubtitleTextColorChange = onSubtitleTextColorChange,
+            subtitlePosition = subtitlePosition,
+            onSubtitlePositionChange = onSubtitlePositionChange,
+            subtitleShadowEnabled = subtitleShadowEnabled,
+            onSubtitleShadowChange = onSubtitleShadowChange,
+            subtitleBackgroundEnabled = subtitleBackgroundEnabled,
+            onSubtitleBackgroundChange = onSubtitleBackgroundChange
+        )
+    }
+}
+
+@Composable
+private fun SubtitleStylePanel(
+    onDismiss: () -> Unit,
+    subtitleFontSize: Int,
+    onSubtitleFontSizeChange: (Int) -> Unit,
+    subtitleTextColor: Long,
+    onSubtitleTextColorChange: (Long) -> Unit,
+    subtitlePosition: Float,
+    onSubtitlePositionChange: (Float) -> Unit,
+    subtitleShadowEnabled: Boolean,
+    onSubtitleShadowChange: (Boolean) -> Unit,
+    subtitleBackgroundEnabled: Boolean,
+    onSubtitleBackgroundChange: (Boolean) -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widePanel = maxWidth > maxHeight
+        val spreadControls = widePanel && maxHeight >= 430.dp
+        val panelEndInset = if (widePanel) 20.dp else 0.dp
+        val panelWidth = if (widePanel) {
+            (maxWidth * 0.34f)
+                .coerceAtMost(560.dp)
+                .coerceAtLeast(minOf(300.dp, maxWidth - panelEndInset))
+        } else {
+            (maxWidth * 0.9f).coerceAtMost(520.dp)
+        }
+        val panelShape = RoundedCornerShape(16.dp)
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = panelEndInset)
+                .fillMaxHeight(0.94f)
+                .width(panelWidth)
+                .clip(panelShape)
+                .background(Color.Black.copy(alpha = 0.68f))
+                .then(if (spreadControls) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .padding(
+                    start = if (widePanel) 56.dp else 26.dp,
+                    end = if (widePanel) 28.dp else 26.dp,
+                    top = if (spreadControls) 10.dp else 18.dp,
+                    bottom = if (spreadControls) 32.dp else 18.dp
+                ),
+            verticalArrangement = Arrangement.Top
+        ) {
+            Row(
+                modifier = if (widePanel) Modifier.offset(x = (-36).dp) else Modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (widePanel) 8.dp else 10.dp)
+            ) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(if (widePanel) 28.dp else 36.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = PureWhite,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismissSettings) {
-                    Text("Close", color = PrimaryRed)
+                Text("Subtitle Style", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+
+            if (spreadControls) Spacer(modifier = Modifier.weight(0.65f))
+            else Spacer(modifier = Modifier.height(22.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Font color", color = PureWhite, fontSize = 16.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (widePanel) Modifier.padding(start = 30.dp) else Modifier),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        "Black" to 0xFF000000L,
+                        "White" to 0xFFFFFFFFL,
+                        "Yellow" to 0xFFFFB51AL,
+                        "Green" to 0xFF12B84AL
+                    ).forEach { (label, colorHex) ->
+                        SubtitleColorOption(
+                            label = label,
+                            color = Color(colorHex),
+                            selected = subtitleTextColor == colorHex,
+                            onClick = { onSubtitleTextColorChange(colorHex) }
+                        )
+                    }
                 }
             }
+
+            if (spreadControls) Spacer(modifier = Modifier.weight(1.2f))
+            else Spacer(modifier = Modifier.height(22.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Font size", color = PureWhite, fontSize = 16.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clickable { onSubtitleFontSizeChange((subtitleFontSize - 2).coerceAtLeast(12)) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.ZoomOut, contentDescription = "Decrease font size", tint = PureWhite)
+                    }
+                    Slider(
+                        value = subtitleFontSize.toFloat().coerceIn(12f, 40f),
+                        onValueChange = { onSubtitleFontSizeChange((it + 0.5f).toInt().coerceIn(12, 40)) },
+                        valueRange = 12f..40f,
+                        steps = 5,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        colors = subtitleSliderColors()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clickable { onSubtitleFontSizeChange((subtitleFontSize + 2).coerceAtMost(40)) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.ZoomIn, contentDescription = "Increase font size", tint = PureWhite)
+                    }
+                }
+            }
+
+            if (spreadControls) Spacer(modifier = Modifier.weight(0.85f))
+            else Spacer(modifier = Modifier.height(22.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Position", color = PureWhite, fontSize = 16.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.VerticalAlignBottom,
+                        contentDescription = "Move subtitles down",
+                        tint = PureWhite,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Slider(
+                        value = subtitlePosition.coerceIn(0f, 0.65f),
+                        onValueChange = onSubtitlePositionChange,
+                        valueRange = 0f..0.65f,
+                        steps = 5,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        colors = subtitleSliderColors()
+                    )
+                    Icon(
+                        imageVector = Icons.Default.VerticalAlignTop,
+                        contentDescription = "Move subtitles up",
+                        tint = PureWhite,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            if (spreadControls) Spacer(modifier = Modifier.weight(1f))
+            else Spacer(modifier = Modifier.height(22.dp))
+
+            SubtitleToggleRow(
+                label = "Shadow",
+                checked = subtitleShadowEnabled,
+                onCheckedChange = onSubtitleShadowChange
+            )
+
+            if (spreadControls) Spacer(modifier = Modifier.weight(1.1f))
+            else Spacer(modifier = Modifier.height(22.dp))
+
+            SubtitleToggleRow(
+                label = "Background",
+                checked = subtitleBackgroundEnabled,
+                onCheckedChange = onSubtitleBackgroundChange
+            )
+        }
+    }
+}
+
+@Composable
+private fun subtitleSliderColors() = SliderDefaults.colors(
+    thumbColor = PureWhite,
+    activeTrackColor = Color(0xFF20CBAA),
+    inactiveTrackColor = PureWhite.copy(alpha = 0.55f),
+    activeTickColor = PureWhite,
+    inactiveTickColor = PureWhite.copy(alpha = 0.7f)
+)
+
+@Composable
+private fun SubtitleColorOption(
+    label: String,
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .semantics { contentDescription = if (selected) "$label selected" else label }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .border(2.dp, PureWhite, CircleShape)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(if (selected) 38.dp else 42.dp)
+                .background(color, CircleShape)
         )
+    }
+}
+
+@Composable
+private fun SubtitleToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val trackBrush = if (checked) {
+        Brush.horizontalGradient(listOf(Color(0xFF20B8E8), Color(0xFF0CCB79)))
+    } else {
+        Brush.horizontalGradient(listOf(Color(0xFF606168), Color(0xFF606168)))
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = PureWhite, fontSize = 16.sp)
+        Box(
+            modifier = Modifier
+                .size(width = 64.dp, height = 32.dp)
+                .clip(CircleShape)
+                .background(trackBrush)
+                .toggleable(
+                    value = checked,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange
+                )
+                .semantics { contentDescription = label }
+                .tvFocusOutline(interactionSource, CircleShape)
+                .padding(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
+                    .size(24.dp)
+                    .background(PureWhite, CircleShape)
+            )
+        }
     }
 }
 

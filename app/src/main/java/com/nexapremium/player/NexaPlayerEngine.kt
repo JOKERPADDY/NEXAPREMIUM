@@ -1,23 +1,36 @@
 package com.nexapremium.player
 
+import android.app.PendingIntent
+import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.MediaSession
+import com.nexapremium.app.MainActivity
 import com.nexapremium.data.api.NexaHeaderInterceptor
 import com.nexapremium.data.api.model.MediaSourceDto
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,6 +40,20 @@ class NexaPlayerEngine @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
     private var exoPlayer: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
+    private var simpleCache: SimpleCache? = null
+
+    @OptIn(UnstableApi::class)
+    @Synchronized
+    private fun getSimpleCache(context: Context): SimpleCache {
+        if (simpleCache == null) {
+            val cacheDir = File(context.applicationContext.cacheDir, "media_cache")
+            val evictor = LeastRecentlyUsedCacheEvictor(250 * 1024 * 1024L)
+            val databaseProvider = StandaloneDatabaseProvider(context.applicationContext)
+            simpleCache = SimpleCache(cacheDir, evictor, databaseProvider)
+        }
+        return simpleCache!!
+    }
 
     /**
      * Specialized OkHttpClient instance for media streaming.
@@ -49,23 +76,42 @@ class NexaPlayerEngine @Inject constructor(
     @OptIn(UnstableApi::class)
     fun getOrCreatePlayer(context: Context): ExoPlayer {
         if (exoPlayer == null) {
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val isLowRamDevice = activityManager?.isLowRamDevice == true
+            val isTvDevice = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
             val renderersFactory = DefaultRenderersFactory(context.applicationContext)
                 .setEnableDecoderFallback(true)
 
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 30_000,
-                    /* maxBufferMs = */ 60_000,
-                    /* bufferForPlaybackMs = */ 3_000,
+                    /* minBufferMs = */ if (isLowRamDevice) 15_000 else if (isTvDevice) 20_000 else 30_000,
+                    /* maxBufferMs = */ if (isLowRamDevice) 30_000 else if (isTvDevice) 45_000 else 60_000,
+                    /* bufferForPlaybackMs = */ if (isLowRamDevice) 2_500 else 3_000,
                     /* bufferForPlaybackAfterRebufferMs = */ 5_000
                 )
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .setBackBuffer(30_000, true)
+                .setPrioritizeTimeOverSizeThresholds(!isLowRamDevice)
+                .setBackBuffer(if (isLowRamDevice) 5_000 else if (isTvDevice) 10_000 else 30_000, true)
+                .apply {
+                    if (isLowRamDevice) setTargetBufferBytes(32 * 1024 * 1024)
+                }
                 .build()
 
-            exoPlayer = ExoPlayer.Builder(context.applicationContext, renderersFactory)
+            val player = ExoPlayer.Builder(context.applicationContext, renderersFactory)
                 .setLoadControl(loadControl)
                 .build()
+
+            val sessionIntent = Intent(context.applicationContext, MainActivity::class.java)
+            val pendingIntent = PendingIntent.getActivity(
+                context.applicationContext,
+                0,
+                sessionIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            mediaSession = MediaSession.Builder(context.applicationContext, player)
+                .setSessionActivity(pendingIntent)
+                .build()
+
+            exoPlayer = player
         }
         return exoPlayer!!
     }
@@ -79,21 +125,41 @@ class NexaPlayerEngine @Inject constructor(
         sources: List<MediaSourceDto>,
         startPositionMs: Long = 0L
     ): String? {
-        // Filter out DASH manifests (which return 403 Forbidden on CDN) and select valid MP4 direct sources
-        val mp4Sources = sources.filter { source ->
-            val isDash = source.format.equals("DASH", ignoreCase = true) || source.url?.endsWith(".mpd") == true
-            !isDash && !source.url.isNullOrBlank()
-        }
+        val playableSources = sources.filter { !it.url.isNullOrBlank() }
 
-        // Prefer higher resolution MP4 sources by default (e.g. 720P > 480P > 360P)
-        val selectedSource = mp4Sources.maxByOrNull { source ->
-            source.resolutions?.filter { it.isDigit() }?.toIntOrNull() ?: 0
-        } ?: mp4Sources.firstOrNull() ?: sources.firstOrNull()
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRamDevice = activityManager?.isLowRamDevice == true
+        val isTvDevice = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val preferredMaxHeight = when {
+            isLowRamDevice -> 720
+            isTvDevice -> 1080
+            else -> Int.MAX_VALUE
+        }
+        val preferredSources = playableSources.filter { source ->
+            val height = resolutionHeight(source)
+            height == 0 || height <= preferredMaxHeight
+        }
+        val selectionPool = preferredSources.ifEmpty { playableSources }
+
+        // Prefer a stream the device can decode reliably; use a higher resolution
+        // only when the service does not provide a lower compatible alternative.
+        val selectedSource = selectionPool.maxByOrNull(::resolutionHeight)
 
         if (selectedSource != null) {
             prepareSource(context, detailPath, selectedSource, startPositionMs)
         }
         return selectedSource?.effectiveQuality
+    }
+
+    private fun resolutionHeight(source: MediaSourceDto): Int {
+        val label = (source.resolutions?.takeIf { it.isNotBlank() } ?: source.quality).orEmpty().uppercase()
+        return when {
+            "2160" in label || "4K" in label || "UHD" in label -> 2160
+            "1440" in label || "2K" in label -> 1440
+            "1080" in label || "FHD" in label -> 1080
+            "720" in label || "HD" in label -> 720
+            else -> label.filter(Char::isDigit).toIntOrNull() ?: 0
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -135,14 +201,33 @@ class NexaPlayerEngine @Inject constructor(
             headers["User-Agent"] = "okhttp/4.11.0"
         }
 
-        val dataSourceFactory = OkHttpDataSource.Factory(mediaOkHttpClient)
+        val httpDataSourceFactory = OkHttpDataSource.Factory(mediaOkHttpClient)
             .setDefaultRequestProperties(headers)
 
+        val cacheDataSourceFactory = CacheDataSource.Factory()
+            .setCache(getSimpleCache(context))
+            .setUpstreamDataSourceFactory(httpDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        val displayTitle = detailPath.substringAfterLast('/').replace(Regex("[-_]+"), " ").ifBlank { "NEXAPREMIUM" }
+        val metadata = MediaMetadata.Builder()
+            .setTitle(displayTitle)
+            .setDisplayTitle(displayTitle)
+            .build()
+
+        val isDash = source.format.equals("DASH", ignoreCase = true) ||
+            mediaUrl.substringBefore('?').substringBefore('#').endsWith(".mpd", ignoreCase = true)
         val isHls = source.format.equals("HLS", ignoreCase = true) ||
-            mediaUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
-        val mediaItem = MediaItem.Builder().setUri(mediaUrl)
+            mediaUrl.substringBefore('?').substringBefore('#').endsWith(".m3u8", ignoreCase = true)
+        val mediaItem = MediaItem.Builder()
+            .setUri(mediaUrl)
+            .setMediaMetadata(metadata)
             .apply {
-                if (isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                if (isDash) {
+                    setMimeType(MimeTypes.APPLICATION_MPD)
+                } else if (isHls) {
+                    setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
                 if (isHls && cleanPath.startsWith("sports/")) {
                     setLiveConfiguration(
                         MediaItem.LiveConfiguration.Builder()
@@ -155,10 +240,10 @@ class NexaPlayerEngine @Inject constructor(
             }
             .build()
 
-        val mediaSource = if (isHls) {
-            HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-        } else {
-            ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+        val mediaSource = when {
+            isDash -> DashMediaSource.Factory(cacheDataSourceFactory).createMediaSource(mediaItem)
+            isHls -> HlsMediaSource.Factory(cacheDataSourceFactory).createMediaSource(mediaItem)
+            else -> ProgressiveMediaSource.Factory(cacheDataSourceFactory).createMediaSource(mediaItem)
         }
 
         player.setMediaSource(mediaSource)
@@ -170,6 +255,12 @@ class NexaPlayerEngine @Inject constructor(
     }
 
     fun release() {
+        try {
+            mediaSession?.release()
+        } catch (e: Exception) {
+            // Ignore release exception if session was already destroyed
+        }
+        mediaSession = null
         exoPlayer?.stop()
         exoPlayer?.release()
         exoPlayer = null

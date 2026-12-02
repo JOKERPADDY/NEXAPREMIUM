@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
@@ -32,7 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.nexapremium.core.ui.theme.DarkSurface
 import com.nexapremium.core.ui.theme.MutedGray
 import com.nexapremium.core.ui.theme.PureWhite
@@ -76,11 +76,16 @@ fun LiveSportsRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(
+                itemsIndexed(
                     matches,
-                    key = { match -> match.id.takeIf { it.isNotBlank() } ?: match.title.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString() }
-                ) { match ->
-                    val interactions = remember(match.id) { MutableInteractionSource() }
+                    key = { index, match ->
+                        match.id.takeIf { it.isNotBlank() }
+                            ?: "${match.title}:${match.date}:$index"
+                    }
+                ) { index, match ->
+                    val stableMatchKey = match.id.takeIf { it.isNotBlank() }
+                        ?: "${match.title}:${match.date}:$index"
+                    val interactions = remember(stableMatchKey) { MutableInteractionSource() }
                     Column(
                         Modifier.width(220.dp)
                             .background(DarkSurface, RoundedCornerShape(10.dp))
@@ -92,16 +97,11 @@ fun LiveSportsRow(
                                 .height(132.dp)
                                 .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
                         ) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = match.thumbnailUrl,
                                 contentDescription = match.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxWidth().height(132.dp),
-                                error = {
-                                    Box(Modifier.fillMaxWidth().height(132.dp).background(DarkSurface)) {
-                                        Text(match.category.uppercase(), color = MutedGray, modifier = Modifier.padding(12.dp))
-                                    }
-                                }
+                                modifier = Modifier.fillMaxWidth().height(132.dp)
                             )
                             Box(
                                 Modifier.fillMaxWidth().height(132.dp)

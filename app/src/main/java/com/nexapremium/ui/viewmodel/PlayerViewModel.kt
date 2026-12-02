@@ -76,16 +76,18 @@ class PlayerViewModel @Inject constructor(
             playbackRepository.getPlayback(detailPath, season, episode)
                 .onSuccess { response ->
                     val playbackData = response.playbackData
-                    val sources = playbackData.playableSources.ifEmpty { playbackData.effectiveSources }
+                    val sources = playbackData.playableSources
                     if (sources.isNotEmpty()) {
                         val saved = localDatabaseRepository.getContinueWatching(detailPath, season, episode)
                         val resumePosition = saved?.positionMs?.takeIf {
                             it > 0L && (saved.durationMs <= 0L || saved.durationMs - it > 30_000L)
                         } ?: 0L
                         _uiState.value = PlayerUiState.Success(playbackData = playbackData, resumePositionMs = resumePosition)
-                        loadCaptions(detailPath, playbackData.streamId ?: sources.firstOrNull()?.id)
+                        val targetStreamId = playbackData.streamId ?: sources.firstOrNull()?.id
+                        android.util.Log.d("NexaSubtitle", "Triggering loadCaptions for $detailPath with streamId=$targetStreamId")
+                        loadCaptions(detailPath, targetStreamId)
                     } else {
-                        _uiState.value = PlayerUiState.Error("Playback stream not available")
+                        _uiState.value = PlayerUiState.Error("No compatible playback stream is available for this title")
                     }
                 }
                 .onFailure { error ->
@@ -96,13 +98,18 @@ class PlayerViewModel @Inject constructor(
 
     private fun loadCaptions(detailPath: String, streamId: String?) {
         viewModelScope.launch {
+            android.util.Log.d("NexaSubtitle", "loadCaptions started: path=$detailPath, streamId=$streamId")
             playbackRepository.getCaptions(detailPath, streamId)
                 .onSuccess { response ->
                     val captions = response.data ?: emptyList()
+                    android.util.Log.d("NexaSubtitle", "getCaptions success! Received ${captions.size} caption tracks")
                     val state = _uiState.value
                     if (state is PlayerUiState.Success) {
                         _uiState.value = state.copy(captions = captions)
                     }
+                }
+                .onFailure { error ->
+                    android.util.Log.e("NexaSubtitle", "getCaptions failed", error)
                 }
         }
     }

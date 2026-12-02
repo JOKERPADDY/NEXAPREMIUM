@@ -47,7 +47,7 @@ private enum class DownloadFilter(val title: String) {
 
 @Composable
 fun DownloadsScreen(
-    onItemClick: (String, Int, Int, String) -> Unit,
+    onItemClick: (String, Int, Int, String, String) -> Unit,
     onBrowseClick: () -> Unit,
     onOpenTitle: (String, String) -> Unit,
     viewModel: DownloadsViewModel = hiltViewModel()
@@ -236,7 +236,15 @@ fun DownloadsScreen(
                         val queueIndex = queue.indexOfFirst { it.entity.id == itemState.entity.id }
                         DownloadRow(
                             itemState = itemState,
-                            onOpen = { onItemClick(itemState.entity.detailPath, itemStateSeason(itemState), itemStateEpisode(itemState), itemState.entity.coverUrl) },
+                            onOpen = {
+                                onItemClick(
+                                    itemState.entity.detailPath,
+                                    itemStateSeason(itemState),
+                                    itemStateEpisode(itemState),
+                                    itemState.entity.coverUrl,
+                                    itemState.entity.title
+                                )
+                            },
                             onPauseResume = { viewModel.togglePauseDownload(itemState) },
                             onMoveUp = { viewModel.moveQueuedDownload(itemState.entity.id, -1) },
                             onMoveDown = { viewModel.moveQueuedDownload(itemState.entity.id, 1) },

@@ -10,11 +10,13 @@ import com.nexapremium.data.api.model.CoverDto
 import com.nexapremium.data.api.model.DubDto
 import com.nexapremium.data.api.model.EpisodeDto
 import com.nexapremium.data.api.model.MovieDetailDto
+import com.nexapremium.data.api.model.MediaSourceDto
 import com.nexapremium.data.api.model.SeasonDto
 import com.nexapremium.data.api.model.SubjectItemDto
 import com.nexapremium.data.api.model.TagDto
 import com.nexapremium.data.db.entity.DownloadEntity
 import com.nexapremium.data.download.AppDownloadManager
+import com.nexapremium.data.download.DirectMp4SizeResolver
 import com.nexapremium.data.download.DownloadStorage
 import com.nexapremium.data.db.entity.MyListEntity
 import com.nexapremium.data.repository.DetailRepository
@@ -60,7 +62,8 @@ class DetailViewModel @Inject constructor(
     private val appDownloadManager: AppDownloadManager,
     private val localDatabaseRepository: LocalDatabaseRepository,
     private val familyModeRepository: FamilyModeRepository,
-    private val downloadPreferencesRepository: DownloadPreferencesRepository
+    private val downloadPreferencesRepository: DownloadPreferencesRepository,
+    private val directMp4SizeResolver: DirectMp4SizeResolver
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<DetailUiState>(DetailUiState.Loading)
@@ -68,6 +71,8 @@ class DetailViewModel @Inject constructor(
     val defaultDownloadQuality: StateFlow<String> = downloadPreferencesRepository.defaultQuality
     private var loadedTitle: SubjectItemDto? = null
     private var loadedDetailPath: String? = null
+    private var loadedSeriesOverride: Boolean? = null
+    private var loadedSeriesOverridePath: String? = null
     private var unfilteredRecommendations: List<SubjectItemDto> = emptyList()
 
     init {
@@ -80,7 +85,7 @@ class DetailViewModel @Inject constructor(
                     } else if ((_uiState.value as? DetailUiState.Error)?.message ==
                         "This title is hidden by Family Mode"
                     ) {
-                        loadedDetailPath?.let(::loadDetail)
+                        loadedDetailPath?.let { path -> loadDetail(path) }
                     }
                 }
                 updateRecommendations(enabled)
@@ -88,7 +93,13 @@ class DetailViewModel @Inject constructor(
         }
     }
 
-    fun loadDetail(detailPath: String) {
+    fun loadDetail(detailPath: String, seriesOverride: Boolean? = null) {
+        if (seriesOverride != null) {
+            loadedSeriesOverride = seriesOverride
+            loadedSeriesOverridePath = detailPath
+        }
+        val expectedSeries = loadedSeriesOverride.takeIf { loadedSeriesOverridePath == detailPath }
+
         viewModelScope.launch {
             _uiState.value = DetailUiState.Loading
             detailRepository.getTitleDetail(detailPath)
@@ -128,9 +139,21 @@ class DetailViewModel @Inject constructor(
                     if (movieDetailDto != null) {
                         val dubs = detailObj.dubs ?: emptyList()
                         val rawSeasons = detailObj.seasons ?: emptyList()
-                        val isSeries = titleItem?.effectiveSubjectType.equals("series", true) ||
-                            titleItem?.effectiveSubjectType.equals("tv", true) ||
-                            rawSeasons.any { it.number > 0 }
+                        val hasDeclaredSubjectType = titleItem?.let {
+                            !it.kind.isNullOrBlank() ||
+                                !it.subjectTypeSnake.isNullOrBlank() ||
+                                it.subjectTypeRaw != null
+                        } == true
+                        val declaredSubjectType = titleItem
+                            ?.takeIf { hasDeclaredSubjectType }
+                            ?.effectiveSubjectType
+                            ?.trim()
+                            ?.lowercase()
+                        val isSeries = expectedSeries ?: when (declaredSubjectType) {
+                            "series", "tv", "2" -> true
+                            "movie", "film", "1" -> false
+                            else -> rawSeasons.any { it.number > 0 }
+                        }
 
                         val seasons = if (isSeries) {
                             rawSeasons.filter { it.number > 0 }
@@ -256,14 +279,18 @@ class DetailViewModel @Inject constructor(
         }
     }
 
-    suspend fun getDirectDownloadSources(detailPath: String, season: Int = 0, episode: Int = 0) =
-        playbackRepository.getPlayback(detailPath, season, episode).getOrNull()
+    suspend fun getDirectDownloadSources(detailPath: String, season: Int = 0, episode: Int = 0): List<MediaSourceDto> {
+        val sources = playbackRepository.getPlayback(detailPath, season, episode).getOrNull()
             ?.playbackData?.playableSources
             ?.filter { source ->
                 source.vipLocked != true &&
                     (source.format.equals("MP4", ignoreCase = true) || source.url?.contains(".mp4", ignoreCase = true) == true)
             }
             .orEmpty()
+        return directMp4SizeResolver.resolveAll(sources) { source ->
+            downloadRequestHeaders(detailPath, source)
+        }
+    }
 
     suspend fun getEpisodeDownloadSources(
         detailPath: String,
@@ -289,7 +316,7 @@ class DetailViewModel @Inject constructor(
                         source.vipLocked != true &&
                             (source.format.equals("MP4", ignoreCase = true) || source.url?.contains(".mp4", ignoreCase = true) == true)
                     fun normalize(value: String) = value.trim().uppercase().removeSuffix("P")
-                    val source = when {
+                    val selectedSource = when {
                         sourceId != null -> response.playbackData.playableSources.firstOrNull {
                             it.id == sourceId && isDirectMp4(it)
                         }
@@ -299,6 +326,14 @@ class DetailViewModel @Inject constructor(
                         else -> response.playbackData.playableSources.firstOrNull { isDirectMp4(it) }
                             ?: response.playbackData.playableSources.firstOrNull()
                             ?: response.playbackData.effectiveSources.firstOrNull()
+                    }
+
+                    val source = selectedSource?.let {
+                        if (isDirectMp4(it)) {
+                            directMp4SizeResolver.resolve(it, downloadRequestHeaders(detailPath, it))
+                        } else {
+                            it
+                        }
                     }
 
                     if (source == null && (quality != null || sourceId != null)) {
@@ -335,15 +370,7 @@ class DetailViewModel @Inject constructor(
                                 currentState.data.movieDetail.cover?.url ?: ""
                             } else ""
 
-                            val cleanPath = detailPath.trimStart('/')
-                            val refererPath = if (cleanPath.startsWith("movies/") || cleanPath.startsWith("series/")) cleanPath else "movies/$cleanPath"
-
-                            val requestHeaders = buildMap {
-                                put("User-Agent", "okhttp/4.11.0")
-                                put("Referer", "https://themoviebox.xyz/$refererPath")
-                                put("Origin", "https://themoviebox.xyz")
-                                putAll(source.effectiveHeaders)
-                            }
+                            val requestHeaders = downloadRequestHeaders(detailPath, source)
 
                             val downloadEntity = DownloadEntity(
                                 id = "${detailPath}_S${season}E${episode}",
@@ -373,6 +400,21 @@ class DetailViewModel @Inject constructor(
                 .onFailure {
                     Toast.makeText(context, "Failed to initiate download", Toast.LENGTH_SHORT).show()
                 }
+        }
+    }
+
+    private fun downloadRequestHeaders(detailPath: String, source: MediaSourceDto): Map<String, String> {
+        val cleanPath = detailPath.trimStart('/')
+        val refererPath = if (cleanPath.startsWith("movies/") || cleanPath.startsWith("series/")) {
+            cleanPath
+        } else {
+            "movies/$cleanPath"
+        }
+        return buildMap {
+            put("User-Agent", "okhttp/4.11.0")
+            put("Referer", "https://themoviebox.xyz/$refererPath")
+            put("Origin", "https://themoviebox.xyz")
+            putAll(source.effectiveHeaders)
         }
     }
 

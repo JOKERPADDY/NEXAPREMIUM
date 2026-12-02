@@ -19,10 +19,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.nexapremium.core.ui.theme.PureBlack
 import com.nexapremium.core.ui.theme.PureWhite
 import com.nexapremium.data.api.model.SubjectItemDto
@@ -38,11 +39,13 @@ fun HeroBanner(
     val featuredBanners = banners.take(4)
     if (featuredBanners.isEmpty()) return
 
+    val context = LocalContext.current
+    val isTelevision = remember(context) { isTelevisionDevice(context) }
     val pagerState = rememberPagerState(pageCount = { featuredBanners.size })
 
-    LaunchedEffect(featuredBanners.size) {
+    LaunchedEffect(featuredBanners.size, isTelevision) {
         while (featuredBanners.size > 1) {
-            delay(3_000)
+            delay(if (isTelevision) 10_000 else 5_000)
             pagerState.animateScrollToPage((pagerState.currentPage + 1) % featuredBanners.size)
         }
     }
@@ -75,12 +78,11 @@ fun HeroBanner(
                     }
                     .tvFocusOutline(bannerInteraction, RoundedCornerShape(8.dp))
             ) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = imageUrl,
                     contentDescription = banner.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    loading = { ShimmerPlaceholder(modifier = Modifier.fillMaxSize()) }
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 // Gradient overlay

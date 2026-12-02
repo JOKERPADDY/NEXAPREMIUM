@@ -40,7 +40,7 @@ class SectionItemsViewModel @Inject constructor(
             if (norm.contains("kenya") || norm.contains("kenyan")) {
                 val isSeriesOnly = norm.contains("series")
                 val isMovieOnly = norm.contains("movie")
-                com.nexapremium.data.filter.KenyanContentFilter.getCuratedKenyanList(isSeriesOnly = isSeriesOnly, isMovieOnly = isMovieOnly)
+                com.nexapremium.data.filter.KenyanContentFilter.getCuratedList(isSeriesOnly = isSeriesOnly, isMovieOnly = isMovieOnly)
             } else emptyList()
         }
         _items.value = FamilyContentFilter.filter(

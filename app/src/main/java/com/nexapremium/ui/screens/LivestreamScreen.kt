@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.nexapremium.core.ui.theme.*
 import com.nexapremium.data.api.model.CDNChannel
 import com.nexapremium.data.api.model.ExtractedVideo
@@ -219,7 +219,7 @@ fun ChannelCard(
                     )
             ) {
                 if (channel.image.isNotBlank()) {
-                    SubcomposeAsyncImage(
+                    AsyncImage(
                         model = channel.image,
                         contentDescription = channel.name,
                         contentScale = ContentScale.Crop,

@@ -117,7 +117,7 @@ class SearchViewModel @Inject constructor(
                     val rawItems = response.items.orEmpty().ifEmpty {
                         response.data?.items.orEmpty()
                     }
-                    val filteredItems = com.nexapremium.data.filter.KenyanContentFilter.filterSearchResults(query, rawItems)
+                    val filteredItems = com.nexapremium.data.filter.KenyanContentFilter.filterKenyanSectionOrSearch(null, query, rawItems)
                     publishResults(filteredItems)
                 }
                 .onFailure { error ->
@@ -130,7 +130,7 @@ class SearchViewModel @Inject constructor(
                             item.tags?.mapNotNull { tag -> tag.name }?.joinToString(" ")
                         ).any { it.contains(normalizedQuery, ignoreCase = true) }
                     }
-                    val filteredItems = com.nexapremium.data.filter.KenyanContentFilter.filterSearchResults(query, cachedMatches)
+                    val filteredItems = com.nexapremium.data.filter.KenyanContentFilter.filterKenyanSectionOrSearch(null, query, cachedMatches)
                     if (filteredItems.isNotEmpty()) {
                         publishResults(filteredItems, fromCache = true)
                     } else {

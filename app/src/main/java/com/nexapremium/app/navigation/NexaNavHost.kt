@@ -54,7 +54,8 @@ fun NexaNavHost(
                             item.detailPath,
                             item.seasonNumber,
                             item.episodeNumber,
-                            coverUrl = item.coverUrl
+                            coverUrl = item.coverUrl,
+                            title = item.title
                         )
                     )
                 }
@@ -155,15 +156,32 @@ fun NexaNavHost(
         composable(Screen.ContinueWatching.route) {
             ContinueWatchingScreen(
                 onItemClick = { item ->
-                    navController.navigate(Screen.Player.createRoute(item.detailPath, item.seasonNumber, item.episodeNumber, coverUrl = item.coverUrl))
+                    navController.navigate(
+                        Screen.Player.createRoute(
+                            item.detailPath,
+                            item.seasonNumber,
+                            item.episodeNumber,
+                            coverUrl = item.coverUrl,
+                            title = item.title
+                        )
+                    )
                 }
             )
         }
 
         composable(Screen.Downloads.route) {
             DownloadsScreen(
-                onItemClick = { detailPath, season, episode, coverUrl ->
-                    navController.navigate(Screen.Player.createRoute(detailPath, season, episode, offline = true, coverUrl = coverUrl))
+                onItemClick = { detailPath, season, episode, coverUrl, title ->
+                    navController.navigate(
+                        Screen.Player.createRoute(
+                            detailPath,
+                            season,
+                            episode,
+                            offline = true,
+                            coverUrl = coverUrl,
+                            title = title
+                        )
+                    )
                 },
                 onBrowseClick = {
                     navController.navigate(Screen.Recommended.route) {
@@ -188,8 +206,10 @@ fun NexaNavHost(
             val detailPath = Uri.decode(encodedDetailPath)
             MovieDetailScreen(
                 detailPath = detailPath,
-                onPlayClick = { path, season, episode, coverUrl ->
-                    navController.navigate(Screen.Player.createRoute(path, season, episode, coverUrl = coverUrl))
+                onPlayClick = { path, season, episode, coverUrl, title ->
+                    navController.navigate(
+                        Screen.Player.createRoute(path, season, episode, coverUrl = coverUrl, title = title)
+                    )
                 }
             )
         }
@@ -202,8 +222,10 @@ fun NexaNavHost(
             val detailPath = Uri.decode(encodedDetailPath)
             SeriesDetailScreen(
                 detailPath = detailPath,
-                onPlayClick = { path, season, episode, coverUrl ->
-                    navController.navigate(Screen.Player.createRoute(path, season, episode, coverUrl = coverUrl))
+                onPlayClick = { path, season, episode, coverUrl, title ->
+                    navController.navigate(
+                        Screen.Player.createRoute(path, season, episode, coverUrl = coverUrl, title = title)
+                    )
                 }
             )
         }
@@ -215,7 +237,8 @@ fun NexaNavHost(
                 navArgument("season") { type = NavType.IntType; defaultValue = 0 },
                 navArgument("episode") { type = NavType.IntType; defaultValue = 0 },
                 navArgument("offline") { type = NavType.BoolType; defaultValue = false },
-                navArgument("coverUrl") { type = NavType.StringType; defaultValue = "" }
+                navArgument("coverUrl") { type = NavType.StringType; defaultValue = "" },
+                navArgument("title") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
             val encodedDetailPath = backStackEntry.arguments?.getString("detailPath") ?: ""
@@ -224,6 +247,7 @@ fun NexaNavHost(
             val episode = backStackEntry.arguments?.getInt("episode") ?: 0
             val offline = backStackEntry.arguments?.getBoolean("offline") ?: false
             val coverUrl = backStackEntry.arguments?.getString("coverUrl").orEmpty()
+            val title = backStackEntry.arguments?.getString("title").orEmpty()
 
             VideoPlayerScreen(
                 detailPath = detailPath,
@@ -231,7 +255,36 @@ fun NexaNavHost(
                 episode = episode,
                 offlineOnly = offline,
                 coverUrl = coverUrl,
-                onBackClick = { navController.popBackStack() }
+                initialTitle = title,
+                onBackClick = { navController.popBackStack() },
+                onNextEpisode = { nextSeason, nextEpisode ->
+                    navController.navigate(
+                        Screen.Player.createRoute(
+                            detailPath = detailPath,
+                            season = nextSeason,
+                            episode = nextEpisode,
+                            offline = offline,
+                            coverUrl = coverUrl,
+                            title = title
+                        )
+                    ) {
+                        popUpTo(Screen.Player.route) { inclusive = true }
+                    }
+                },
+                onPreviousEpisode = { prevSeason, prevEpisode ->
+                    navController.navigate(
+                        Screen.Player.createRoute(
+                            detailPath = detailPath,
+                            season = prevSeason,
+                            episode = prevEpisode,
+                            offline = offline,
+                            coverUrl = coverUrl,
+                            title = title
+                        )
+                    ) {
+                        popUpTo(Screen.Player.route) { inclusive = true }
+                    }
+                }
             )
         }
     }

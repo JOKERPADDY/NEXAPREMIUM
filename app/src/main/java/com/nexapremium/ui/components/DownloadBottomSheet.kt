@@ -34,7 +34,7 @@ fun DownloadBottomSheet(
     preferredQuality: String = "Auto",
     playbackSources: List<MediaSourceDto> = emptyList(),
     episodePlaybackSources: Map<Int, List<MediaSourceDto>> = emptyMap(),
-    episodeSourcesLoading: Boolean = false,
+    sourcesLoading: Boolean = false,
     isMovie: Boolean = false,
     onDismiss: () -> Unit,
     onDownloadEpisodes: (List<Int>, String, String?) -> Unit
@@ -68,10 +68,14 @@ fun DownloadBottomSheet(
         ?: playbackSources.firstOrNull {
             it.effectiveQuality.trim().uppercase().removeSuffix("P") == selectedQuality.trim().uppercase().removeSuffix("P")
         }
-    val selectedSizeText = formatDownloadSize(selectedSource?.sizeBytes) ?: "Size unavailable"
+    val selectedSizeText = if (sourcesLoading && selectedSource?.sizeBytes == null) {
+        "Checking size..."
+    } else {
+        formatDownloadSize(selectedSource?.sizeBytes) ?: "Size unavailable"
+    }
     val hasUnknownSizeEstimate = when {
+        sourcesLoading -> false
         isMovie -> selectedSource?.sizeBytes?.let { it <= 0L } ?: true
-        episodeSourcesLoading -> false
         else -> episodes.any { episode ->
             val source = episodePlaybackSources[episode.effectiveEpisodeNumber]?.let { sourceForQuality(it, selectedQuality) }
             source?.sizeBytes?.let { it <= 0L } ?: true
@@ -107,11 +111,15 @@ fun DownloadBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (qualities.isEmpty()) {
-                Text("No direct MP4 download sources available", color = MutedGray, fontSize = 13.sp)
+            if (sourcesLoading) {
+                Text(
+                    if (isMovie) "Checking MP4 sources and sizes..." else "Loading episode sources and sizes...",
+                    color = MutedGray,
+                    fontSize = 12.sp
+                )
             }
-            if (!isMovie && episodeSourcesLoading) {
-                Text("Loading episode sizes...", color = MutedGray, fontSize = 12.sp)
+            if (qualities.isEmpty() && !sourcesLoading) {
+                Text("No direct MP4 download sources available", color = MutedGray, fontSize = 13.sp)
             }
             if (hasUnknownSizeEstimate) {
                 Text(
@@ -176,7 +184,9 @@ fun DownloadBottomSheet(
                     val episodeSource = episodePlaybackSources[epNum]?.let { sources ->
                         sourceForQuality(sources, selectedQuality)
                     }
-                    val sizeText = if (isMovie) selectedSizeText else if (episodeSourcesLoading && episodeSource == null) {
+                    val sizeText = if (isMovie) selectedSizeText else if (
+                        sourcesLoading && (episodeSource?.sizeBytes ?: 0L) <= 0L
+                    ) {
                         "Checking size..."
                     } else {
                         formatDownloadSize(episodeSource?.sizeBytes) ?: "Size unavailable"
@@ -243,16 +253,16 @@ fun DownloadBottomSheet(
                 val selectedEpisodeSources = selectedEpisodeNumbers.map { episodeNumber ->
                     episodePlaybackSources[episodeNumber]?.let { sourceForQuality(it, selectedQuality) }
                 }
-                val totalEpisodeBytes = selectedEpisodeSources.mapNotNull { it?.sizeBytes }.sum()
+                val totalEpisodeBytes = selectedEpisodeSources.mapNotNull { it?.sizeBytes?.takeIf { bytes -> bytes > 0L } }.sum()
                 val allSelectedEpisodeSizesKnown = selectedEpisodeSources.size == count &&
-                    selectedEpisodeSources.all { it?.sizeBytes != null }
+                    selectedEpisodeSources.all { (it?.sizeBytes ?: 0L) > 0L }
                 val canDownload = count > 0 && selectedQuality.isNotBlank() && when {
+                    sourcesLoading -> false
                     isMovie -> selectedSource != null
-                    episodeSourcesLoading -> false
                     else -> selectedEpisodeSources.all { it != null }
                 }
                 val buttonText = when {
-                    isMovie && selectedSource?.sizeBytes != null -> "Download (${selectedSizeText})"
+                    isMovie && (selectedSource?.sizeBytes ?: 0L) > 0L -> "Download (${selectedSizeText})"
                     isMovie -> "Download"
                     allSelectedEpisodeSizesKnown -> "Download (${formatDownloadSize(totalEpisodeBytes)})"
                     else -> "Download ($count)"

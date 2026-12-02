@@ -123,7 +123,7 @@ fun EpisodePill(
 @Composable
 fun SeriesDetailScreen(
     detailPath: String,
-    onPlayClick: (String, Int, Int, String) -> Unit,
+    onPlayClick: (String, Int, Int, String, String) -> Unit,
     viewModel: DetailViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -133,7 +133,7 @@ fun SeriesDetailScreen(
     val preferredDownloadQuality by viewModel.defaultDownloadQuality.collectAsState()
 
     LaunchedEffect(detailPath) {
-        viewModel.loadDetail(detailPath)
+        viewModel.loadDetail(detailPath, seriesOverride = true)
     }
 
     Box(
@@ -208,7 +208,7 @@ fun SeriesDetailScreen(
                         )
                         // Play Button Overlay
                         IconButton(
-                            onClick = { onPlayClick(detailPath, data.selectedSeason, 1, movie.cover?.url.orEmpty()) },
+                            onClick = { onPlayClick(detailPath, data.selectedSeason, 1, movie.cover?.url.orEmpty(), movie.title ?: "Series") },
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(64.dp)
@@ -376,7 +376,7 @@ fun SeriesDetailScreen(
                                     isSelected = selectedPillIndex == null,
                                     onClick = {
                                         selectedPillIndex = null
-                                        onPlayClick(detailPath, data.selectedSeason, 1, movie.cover?.url.orEmpty())
+                                        onPlayClick(detailPath, data.selectedSeason, 1, movie.cover?.url.orEmpty(), movie.title ?: "Series")
                                     }
                                 )
                             }
@@ -389,7 +389,7 @@ fun SeriesDetailScreen(
                                     isSelected = selectedPillIndex == index,
                                     onClick = {
                                         selectedPillIndex = index
-                                        onPlayClick(detailPath, data.selectedSeason, epNum, movie.cover?.url.orEmpty())
+                                        onPlayClick(detailPath, data.selectedSeason, epNum, movie.cover?.url.orEmpty(), movie.title ?: "Series")
                                     }
                                 )
                             }
@@ -416,7 +416,15 @@ fun SeriesDetailScreen(
                                         badgeText = item.badgeText,
                                         onClick = {
                                             item.detailPath?.let { path ->
-                                                onPlayClick(path, 1, 1, item.effectiveCoverUrl.orEmpty())
+                                                val isSeries = item.effectiveSubjectType.equals("series", true) ||
+                                                    item.effectiveSubjectType.equals("tv", true)
+                                                onPlayClick(
+                                                    path,
+                                                    if (isSeries) 1 else 0,
+                                                    if (isSeries) 1 else 0,
+                                                    item.effectiveCoverUrl.orEmpty(),
+                                                    item.title.orEmpty()
+                                                )
                                             }
                                         },
                                         modifier = Modifier.width(115.dp)
@@ -435,7 +443,7 @@ fun SeriesDetailScreen(
                         availableQualities = availableQualities,
                         preferredQuality = preferredDownloadQuality,
                         episodePlaybackSources = episodePlaybackSources,
-                        episodeSourcesLoading = episodeSourcesLoading,
+                        sourcesLoading = episodeSourcesLoading,
                         onDismiss = { showDownloadBottomSheet = false },
                         onDownloadEpisodes = { selectedEps, resolution, _ ->
                             requestPermissionThenDownload {

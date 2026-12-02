@@ -61,7 +61,9 @@ class MainActivity : ComponentActivity() {
                     val navController = rememberNavController()
                     val navBackStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = navBackStackEntry?.destination?.route
-                    playerScreenActive = currentRoute == Screen.Player.route
+                    playerScreenActive = currentRoute == Screen.Player.route ||
+                            currentRoute == Screen.SportsPlayer.route ||
+                            currentRoute == Screen.LivePlayer.route
                     val isTelevision = isTelevisionDevice(this@MainActivity)
 
                     var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }

@@ -51,7 +51,10 @@ fun VideoPlayerScreen(
     episode: Int = 0,
     offlineOnly: Boolean = false,
     coverUrl: String = "",
+    initialTitle: String = "",
     onBackClick: () -> Unit,
+    onNextEpisode: ((Int, Int) -> Unit)? = null,
+    onPreviousEpisode: ((Int, Int) -> Unit)? = null,
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -80,6 +83,12 @@ fun VideoPlayerScreen(
         } else null
     }
 
+    val currentDetailPath by rememberUpdatedState(detailPath)
+    val currentSeason by rememberUpdatedState(season)
+    val currentEpisode by rememberUpdatedState(episode)
+    val currentCoverUrl by rememberUpdatedState(coverUrl)
+    val currentInitialTitle by rememberUpdatedState(initialTitle)
+
     // Lock Orientation to Landscape & Hide System Bars for Immersive Landscape Playback
     DisposableEffect(Unit) {
         val activity = context as? Activity
@@ -102,13 +111,13 @@ fun VideoPlayerScreen(
             val stateVal = viewModel.uiState.value
             if (stateVal is PlayerUiState.Success) {
                 viewModel.saveProgress(
-                    detailPath = detailPath,
-                    title = stateVal.playbackData.title ?: "Playing Title",
-                    coverUrl = coverUrl,
+                    detailPath = currentDetailPath,
+                    title = resolvePlaybackTitle(stateVal.playbackData.title, currentInitialTitle, currentDetailPath),
+                    coverUrl = currentCoverUrl,
                     positionMs = player.currentPosition,
                     durationMs = player.duration,
-                    season = season,
-                    episode = episode,
+                    season = currentSeason,
+                    episode = currentEpisode,
                     force = true
                 )
             }
@@ -133,14 +142,62 @@ fun VideoPlayerScreen(
                 )
             }
             is PlayerUiState.Success -> {
-                val sources = state.playbackData.playableSources.ifEmpty { state.playbackData.effectiveSources }
-                val title = state.playbackData.title ?: "Playing Title"
+                val sources = state.playbackData.playableSources
+                val title = resolvePlaybackTitle(state.playbackData.title, initialTitle, detailPath)
                 val primaryUrl = remember(sources) { sources.firstOrNull()?.url }
 
                 LaunchedEffect(detailPath, season, episode, primaryUrl) {
                     if (sources.isNotEmpty()) {
                         playerEngine.prepareMedia(context, detailPath, sources, state.resumePositionMs)
                     }
+                }
+
+                val onNextEpisodeClick: (() -> Unit)? = remember(season, episode, detailPath, coverUrl, initialTitle, onNextEpisode) {
+                    if (season > 0 && episode > 0) {
+                        {
+                            val nextSeason = season
+                            val nextEpisode = episode + 1
+                            viewModel.saveProgress(
+                                detailPath = detailPath,
+                                title = title,
+                                coverUrl = coverUrl,
+                                positionMs = player.duration.coerceAtLeast(0L),
+                                durationMs = player.duration.coerceAtLeast(1L),
+                                season = season,
+                                episode = episode,
+                                force = true
+                            )
+                            if (onNextEpisode != null) {
+                                onNextEpisode(nextSeason, nextEpisode)
+                            } else {
+                                viewModel.loadPlayback(detailPath, nextSeason, nextEpisode, offlineOnly)
+                            }
+                        }
+                    } else null
+                }
+
+                val onPreviousEpisodeClick: (() -> Unit)? = remember(season, episode, detailPath, coverUrl, initialTitle, onPreviousEpisode) {
+                    if (season > 0 && episode > 1) {
+                        {
+                            val prevSeason = season
+                            val prevEpisode = episode - 1
+                            viewModel.saveProgress(
+                                detailPath = detailPath,
+                                title = title,
+                                coverUrl = coverUrl,
+                                positionMs = player.currentPosition.coerceAtLeast(0L),
+                                durationMs = player.duration.coerceAtLeast(1L),
+                                season = season,
+                                episode = episode,
+                                force = true
+                            )
+                            if (onPreviousEpisode != null) {
+                                onPreviousEpisode(prevSeason, prevEpisode)
+                            } else {
+                                viewModel.loadPlayback(detailPath, prevSeason, prevEpisode, offlineOnly)
+                            }
+                        }
+                    } else null
                 }
 
                 NexaPlayerView(
@@ -151,6 +208,8 @@ fun VideoPlayerScreen(
                     episodeNumber = episode,
                     captions = state.captions,
                     onBackClick = onBackClick,
+                    onNextEpisodeClick = onNextEpisodeClick,
+                    onPreviousEpisodeClick = onPreviousEpisodeClick,
                     onQualitySelected = { selectedSource ->
                         val pos = player.currentPosition
                         playerEngine.prepareSource(context, detailPath, selectedSource, pos)
@@ -174,6 +233,29 @@ fun VideoPlayerScreen(
             }
             is PlayerUiState.Offline -> {
                 val download = state.download
+                val offlineTitle = resolvePlaybackTitle(download.title, initialTitle, detailPath)
+                val onOfflineNextEpisodeClick: (() -> Unit)? = remember(season, episode, detailPath, coverUrl, initialTitle, onNextEpisode) {
+                    if (season > 0 && episode > 0) {
+                        {
+                            if (onNextEpisode != null) {
+                                onNextEpisode(season, episode + 1)
+                            } else {
+                                viewModel.loadPlayback(detailPath, season, episode + 1, offlineOnly = true)
+                            }
+                        }
+                    } else null
+                }
+                val onOfflinePreviousEpisodeClick: (() -> Unit)? = remember(season, episode, detailPath, coverUrl, initialTitle, onPreviousEpisode) {
+                    if (season > 0 && episode > 1) {
+                        {
+                            if (onPreviousEpisode != null) {
+                                onPreviousEpisode(season, episode - 1)
+                            } else {
+                                viewModel.loadPlayback(detailPath, season, episode - 1, offlineOnly = true)
+                            }
+                        }
+                    } else null
+                }
                 LaunchedEffect(download.filePath) {
                     player.setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(java.io.File(download.filePath))))
                     player.prepare()
@@ -181,8 +263,12 @@ fun VideoPlayerScreen(
                 }
                 NexaPlayerView(
                     player = player,
-                    title = download.title,
+                    title = offlineTitle,
+                    seasonNumber = season,
+                    episodeNumber = episode,
                     onBackClick = onBackClick,
+                    onNextEpisodeClick = onOfflineNextEpisodeClick,
+                    onPreviousEpisodeClick = onOfflinePreviousEpisodeClick,
                     initialPlaybackSpeed = defaultPlaybackSpeed,
                     onPlaybackSpeedChanged = viewModel::setDefaultPlaybackSpeed,
                     onPlaybackEnded = { viewModel.onPlaybackEnded(detailPath, season, episode) },
@@ -206,4 +292,14 @@ fun VideoPlayerScreen(
             }
         }
     }
+}
+
+private fun resolvePlaybackTitle(apiTitle: String?, initialTitle: String, detailPath: String): String {
+    fun usableTitle(value: String?): String? = value
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && !it.equals("Playing Title", ignoreCase = true) }
+
+    return usableTitle(apiTitle)
+        ?: usableTitle(initialTitle)
+        ?: detailPath.substringAfterLast('/').replace(Regex("[-_]+"), " ").ifBlank { "Video" }
 }

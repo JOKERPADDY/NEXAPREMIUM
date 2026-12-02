@@ -35,16 +35,17 @@ sealed class Screen(val route: String) {
             return "series_detail/$encoded"
         }
     }
-    object Player : Screen("player/{detailPath}?season={season}&episode={episode}&offline={offline}&coverUrl={coverUrl}") {
+    object Player : Screen("player/{detailPath}?season={season}&episode={episode}&offline={offline}&coverUrl={coverUrl}&title={title}") {
         fun createRoute(
             detailPath: String,
             season: Int = 0,
             episode: Int = 0,
             offline: Boolean = false,
-            coverUrl: String = ""
+            coverUrl: String = "",
+            title: String = ""
         ): String {
             val encoded = Uri.encode(detailPath)
-            return "player/$encoded?season=$season&episode=$episode&offline=$offline&coverUrl=${Uri.encode(coverUrl)}"
+            return "player/$encoded?season=$season&episode=$episode&offline=$offline&coverUrl=${Uri.encode(coverUrl)}&title=${Uri.encode(title)}"
         }
     }
     object MyList : Screen("mylist")

@@ -62,7 +62,7 @@ fun MovieBadgeItem(
 @Composable
 fun MovieDetailScreen(
     detailPath: String,
-    onPlayClick: (String, Int, Int, String) -> Unit,
+    onPlayClick: (String, Int, Int, String, String) -> Unit,
     viewModel: DetailViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -72,7 +72,7 @@ fun MovieDetailScreen(
     val preferredDownloadQuality by viewModel.defaultDownloadQuality.collectAsState()
 
     LaunchedEffect(detailPath) {
-        viewModel.loadDetail(detailPath)
+        viewModel.loadDetail(detailPath, seriesOverride = false)
     }
 
     Box(
@@ -96,11 +96,18 @@ fun MovieDetailScreen(
                 var showSeasonDropdown by remember { mutableStateOf(false) }
                 var showDownloadBottomSheet by remember { mutableStateOf(false) }
                 var downloadSources by remember(detailPath) { mutableStateOf(emptyList<MediaSourceDto>()) }
+                var downloadSourcesLoading by remember { mutableStateOf(false) }
                 LaunchedEffect(showDownloadBottomSheet, detailPath, data.selectedSeason, isMovie) {
                     if (showDownloadBottomSheet && isMovie) {
-                        downloadSources = viewModel.getDirectDownloadSources(detailPath, data.selectedSeason, 0)
-                    } else if (!showDownloadBottomSheet) {
+                        downloadSourcesLoading = true
+                        try {
+                            downloadSources = viewModel.getDirectDownloadSources(detailPath, data.selectedSeason, 0)
+                        } finally {
+                            downloadSourcesLoading = false
+                        }
+                    } else {
                         downloadSources = emptyList()
+                        downloadSourcesLoading = false
                     }
                 }
                 var selectedPillIndex by remember { mutableStateOf<Int?>(null) }
@@ -138,7 +145,15 @@ fun MovieDetailScreen(
                         )
                         // Play Button Overlay
                         IconButton(
-                            onClick = { onPlayClick(detailPath, data.selectedSeason, if (data.episodes.isNotEmpty()) 1 else 0, movie.cover?.url.orEmpty()) },
+                            onClick = {
+                                onPlayClick(
+                                    detailPath,
+                                    if (isMovie) 0 else data.selectedSeason,
+                                    if (!isMovie && data.episodes.isNotEmpty()) 1 else 0,
+                                    movie.cover?.url.orEmpty(),
+                                    movie.title ?: "Movie"
+                                )
+                            },
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(64.dp)
@@ -312,7 +327,7 @@ fun MovieDetailScreen(
                                         isSelected = selectedPillIndex == null,
                                         onClick = {
                                             selectedPillIndex = null
-                                            onPlayClick(detailPath, data.selectedSeason, 1, movie.cover?.url.orEmpty())
+                                            onPlayClick(detailPath, data.selectedSeason, 1, movie.cover?.url.orEmpty(), movie.title ?: "Movie")
                                         }
                                     )
                                 }
@@ -324,7 +339,7 @@ fun MovieDetailScreen(
                                         isSelected = selectedPillIndex == index,
                                         onClick = {
                                             selectedPillIndex = index
-                                            onPlayClick(detailPath, data.selectedSeason, epNum, movie.cover?.url.orEmpty())
+                                            onPlayClick(detailPath, data.selectedSeason, epNum, movie.cover?.url.orEmpty(), movie.title ?: "Movie")
                                         }
                                     )
                                 }
@@ -352,7 +367,7 @@ fun MovieDetailScreen(
                                         badgeText = item.badgeText,
                                         onClick = {
                                             item.detailPath?.let { path ->
-                                                onPlayClick(path, 0, 0, item.effectiveCoverUrl.orEmpty())
+                                                onPlayClick(path, 0, 0, item.effectiveCoverUrl.orEmpty(), item.title.orEmpty())
                                             }
                                         },
                                         modifier = Modifier.width(115.dp)
@@ -371,6 +386,7 @@ fun MovieDetailScreen(
                         availableQualities = availableQualities,
                         playbackSources = downloadSources,
                         preferredQuality = preferredDownloadQuality,
+                        sourcesLoading = downloadSourcesLoading,
                         isMovie = isMovie,
                         onDismiss = { showDownloadBottomSheet = false },
                         onDownloadEpisodes = { selectedEps, resolution, sourceId ->

@@ -289,7 +289,7 @@ class TabContentViewModel @AssistedInject constructor(
         }
 
         // 3. "Kenyan Movies & Series 🇰🇪" Row
-        val kenyanList = com.nexapremium.data.filter.KenyanContentFilter.getCuratedKenyanList()
+        val kenyanList = com.nexapremium.data.filter.KenyanContentFilter.getCuratedList()
         if (kenyanList.isNotEmpty()) {
             sectionItemsRepository.cacheSection("Kenyan Movies & Series 🇰🇪", kenyanList)
             sectionItemsRepository.cacheSection("Kenyan Content", kenyanList)
@@ -310,14 +310,23 @@ class TabContentViewModel @AssistedInject constructor(
         return content.copy(blocks = mutableBlocks)
     }
 
-    private fun filterContent(content: TabUiState.Success, familyModeEnabled: Boolean) =
-            content.copy(
-                banners = FamilyContentFilter.filter(content.banners, familyModeEnabled),
-                blocks = content.blocks.mapNotNull { block ->
-                    val items = FamilyContentFilter.filter(block.items.orEmpty(), familyModeEnabled)
-                    if (items.isEmpty()) null else block.copy(items = items)
-                }
-            )
+    private fun filterContent(content: TabUiState.Success, familyModeEnabled: Boolean): TabUiState.Success {
+        val seenKenyan = java.util.concurrent.atomic.AtomicBoolean(false)
+        val filteredBlocks = content.blocks.mapNotNull { block ->
+            val isKenyanBlock = block.title?.contains("kenya", ignoreCase = true) == true
+            if (isKenyanBlock) {
+                if (seenKenyan.getAndSet(true)) return@mapNotNull null
+            }
+            val cleanItems = com.nexapremium.data.filter.KenyanContentFilter.filterKenyanSectionOrSearch(block.title, null, block.items.orEmpty())
+            val familyFiltered = FamilyContentFilter.filter(cleanItems, familyModeEnabled)
+            if (familyFiltered.isEmpty()) null else block.copy(items = familyFiltered)
+        }
+
+        return content.copy(
+            banners = FamilyContentFilter.filter(content.banners, familyModeEnabled),
+            blocks = filteredBlocks
+        )
+    }
 
     private fun SubjectItemDto.matchesKind(expectedKind: String): Boolean =
             sequenceOf(kind, subjectType)

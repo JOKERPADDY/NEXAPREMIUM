@@ -17,7 +17,7 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
-    private const val BASE_URL = "https://movie-box-pi-lake.vercel.app/"
+    private const val BASE_URL = "https://movie-box-kv82.vercel.app/"
 
     @Provides
     @Singleton

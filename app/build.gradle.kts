@@ -15,8 +15,8 @@ android {
         applicationId = "com.nexapremium"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "v1.0.12"
+        versionCode = 13
+        versionName = "v1.0.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -70,6 +70,8 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.glance.appwidget)
+    implementation(libs.glance.material3)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

@@ -50,6 +50,11 @@ interface NexaApiService {
         @Path("id") rankingId: String
     ): RankingsResponseDto
 
+    @GET("v1/collections/{name}")
+    suspend fun getCollection(
+        @Path("name") name: String
+    ): HomeResponseDto
+
     @GET("v1/catalog/{type}/filters")
     suspend fun getCatalogFilters(
         @Path("type") type: String
@@ -64,7 +69,7 @@ interface NexaApiService {
     suspend fun getSeriesEpisodes(
         @Path(value = "path", encoded = true) detailPath: String,
         @Query("season") season: Int = 1
-    ): MovieDetailResponseDto
+    ): List<EpisodeDto>
 
     @GET("v1/titles/{path}/recommendations")
     suspend fun getRecommendations(

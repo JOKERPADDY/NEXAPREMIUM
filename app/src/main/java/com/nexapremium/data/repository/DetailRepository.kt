@@ -44,22 +44,40 @@ class DetailRepository @Inject constructor(
     }
 
     suspend fun getSeriesEpisodes(detailPath: String, season: Int = 1): Result<List<EpisodeDto>> = runCatching {
-        val detailObj = apiService.getSeriesEpisodes(normalizeTitlePath(detailPath), season).detailResponse
-        val seasons = detailObj.seasons ?: emptyList()
-        val seasonObj = seasons.find { it.number == season } ?: seasons.firstOrNull()
-        val maxEp = seasonObj?.episodeCount ?: 0
-        if (maxEp > 0) {
-            (1..maxEp).map { epNum ->
+        val path = normalizeTitlePath(detailPath)
+        val fetched = runCatching { apiService.getSeriesEpisodes(path, season) }.getOrDefault(emptyList())
+        if (fetched.isNotEmpty()) {
+            fetched.mapIndexed { index, ep ->
+                val epNum = ep.effectiveEpisodeNumber.takeIf { it > 0 } ?: (index + 1)
                 EpisodeDto(
-                    episodeId = "${detailPath}_S${season}E${epNum}",
+                    episodeId = ep.episodeId ?: "${path}_S${season}E${epNum}",
                     episodeNumber = epNum,
                     number = epNum,
-                    seasonNumber = season,
-                    title = "Episode $epNum"
+                    seasonNumber = ep.effectiveSeasonNumber,
+                    title = ep.title ?: "Episode $epNum",
+                    description = ep.description,
+                    cover = ep.cover,
+                    durationMinutes = ep.durationMinutes
                 )
             }
         } else {
-            emptyList()
+            val detailObj = apiService.getTitleDetail(path).detailResponse
+            val seasons = detailObj.seasons ?: emptyList()
+            val seasonObj = seasons.find { it.number == season } ?: seasons.firstOrNull()
+            val maxEp = seasonObj?.episodeCount ?: 0
+            if (maxEp > 0) {
+                (1..maxEp).map { epNum ->
+                    EpisodeDto(
+                        episodeId = "${path}_S${season}E${epNum}",
+                        episodeNumber = epNum,
+                        number = epNum,
+                        seasonNumber = season,
+                        title = "Episode $epNum"
+                    )
+                }
+            } else {
+                emptyList()
+            }
         }
     }
 

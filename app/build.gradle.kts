@@ -15,8 +15,8 @@ android {
         applicationId = "com.nexapremium"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "v1.0.13"
+        versionCode = 14
+        versionName = "v1.0.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

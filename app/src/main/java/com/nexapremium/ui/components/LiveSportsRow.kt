@@ -96,7 +96,16 @@ fun LiveSportsRow(
                             Modifier.fillMaxWidth()
                                 .height(132.dp)
                                 .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                                .background(getSportGradient(match.category, match.title))
                         ) {
+                            Text(
+                                text = getSportEmoji(match.category, match.title),
+                                fontSize = 44.sp,
+                                color = Color.White.copy(alpha = 0.28f),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 12.dp, bottom = 12.dp)
+                            )
                             AsyncImage(
                                 model = match.thumbnailUrl,
                                 contentDescription = match.title,
@@ -105,7 +114,7 @@ fun LiveSportsRow(
                             )
                             Box(
                                 Modifier.fillMaxWidth().height(132.dp)
-                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))))
                             )
                             Row(
                                 modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
@@ -147,5 +156,55 @@ fun LiveSportsRow(
                 }
             }
         }
+    }
+}
+
+private fun getSportGradient(category: String, title: String): Brush {
+    val key = "$category $title".lowercase(java.util.Locale.ROOT)
+    return when {
+        key.contains("soccer") || key.contains("football") && !key.contains("american") -> Brush.linearGradient(
+            listOf(Color(0xFF007A4D), Color(0xFF0B3C5D), Color(0xFF18191E))
+        )
+        key.contains("redzone") || key.contains("nfl") || key.contains("american") -> Brush.linearGradient(
+            listOf(Color(0xFF8B0000), Color(0xFF4A0000), Color(0xFF18191E))
+        )
+        key.contains("basket") || key.contains("nba") -> Brush.linearGradient(
+            listOf(Color(0xFFD35400), Color(0xFF5D2400), Color(0xFF18191E))
+        )
+        key.contains("f1") || key.contains("racing") || key.contains("motor") || key.contains("sky sports f1") -> Brush.linearGradient(
+            listOf(Color(0xFFE10600), Color(0xFF2C0000), Color(0xFF18191E))
+        )
+        key.contains("cricket") -> Brush.linearGradient(
+            listOf(Color(0xFF0083B0), Color(0xFF00B4DB), Color(0xFF18191E))
+        )
+        key.contains("tennis") -> Brush.linearGradient(
+            listOf(Color(0xFF2E7D32), Color(0xFF1B5E20), Color(0xFF18191E))
+        )
+        key.contains("hockey") || key.contains("nhl") -> Brush.linearGradient(
+            listOf(Color(0xFF0288D1), Color(0xFF01579B), Color(0xFF18191E))
+        )
+        key.contains("combat") || key.contains("mma") || key.contains("ufc") || key.contains("box") -> Brush.linearGradient(
+            listOf(Color(0xFF6A1B9A), Color(0xFF311B92), Color(0xFF18191E))
+        )
+        else -> Brush.linearGradient(
+            listOf(Color(0xFF4A5568), Color(0xFF2D3748), Color(0xFF18191E))
+        )
+    }
+}
+
+private fun getSportEmoji(category: String, title: String): String {
+    val key = "$category $title".lowercase(java.util.Locale.ROOT)
+    return when {
+        key.contains("f1") || key.contains("racing") || key.contains("motor") -> "🏎️"
+        key.contains("redzone") || key.contains("nfl") || key.contains("american") -> "🏈"
+        key.contains("basket") || key.contains("nba") -> "🏀"
+        key.contains("soccer") || key.contains("football") -> "⚽"
+        key.contains("cricket") -> "🏏"
+        key.contains("tennis") -> "🎾"
+        key.contains("hockey") || key.contains("nhl") -> "🏒"
+        key.contains("combat") || key.contains("mma") || key.contains("ufc") || key.contains("box") -> "🥊"
+        key.contains("baseball") -> "⚾"
+        key.contains("golf") -> "⛳"
+        else -> "🏆"
     }
 }

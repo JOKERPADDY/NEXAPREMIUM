@@ -14,7 +14,7 @@ class FamilyModeRepository @Inject constructor(
     @ApplicationContext context: Context
 ) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-    private val _enabled = MutableStateFlow(preferences.getBoolean(KEY_ENABLED, false))
+    private val _enabled = MutableStateFlow(preferences.getBoolean(KEY_ENABLED, true))
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
     fun setEnabled(enabled: Boolean) {

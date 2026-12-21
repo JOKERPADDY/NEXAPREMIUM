@@ -76,11 +76,21 @@ fun SportsPlayerScreen(
         source?.let { playerEngine.prepareSource(context, "sports/$matchId", it) }
     }
 
+    val onBackPressedSafe = remember(onBack) {
+        var handled = false
+        {
+            if (!handled) {
+                handled = true
+                onBack()
+            }
+        }
+    }
+
     NexaPlayerView(
         player = player,
         title = title,
         sources = source?.let(::listOf).orEmpty(),
-        onBackClick = onBack,
+        onBackClick = onBackPressedSafe,
         onQualitySelected = { selectedSource ->
             playerEngine.prepareSource(context, "sports/$matchId", selectedSource, player.currentPosition)
         },

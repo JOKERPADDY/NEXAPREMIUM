@@ -87,10 +87,20 @@ fun LivePlayerScreen(
         playerEngine.prepareSource(context, "sports/cdn-live", source)
     }
 
+    val onBackPressedSafe = remember(onBack) {
+        var handled = false
+        {
+            if (!handled) {
+                handled = true
+                onBack()
+            }
+        }
+    }
+
     NexaPlayerView(
         player = player,
         title = channelName,
         sources = listOf(source),
-        onBackClick = onBack
+        onBackClick = onBackPressedSafe
     )
 }

@@ -206,7 +206,8 @@ fun NexaPlayerView(
     var subtitleTrack by remember { mutableStateOf(SubtitleTrack.EMPTY) }
 
     val prefs = remember { context.getSharedPreferences("nexapremium_playback_preferences", Context.MODE_PRIVATE) }
-    var subtitleFontSize by remember { mutableIntStateOf(prefs.getInt("subtitle_font_size", 18)) }
+    val defaultFontSize = if (isTelevisionDevice(context)) 22 else 18
+    var subtitleFontSize by remember { mutableIntStateOf(prefs.getInt("subtitle_font_size", defaultFontSize)) }
     var subtitleTextColor by remember { mutableLongStateOf(prefs.getLong("subtitle_text_color", 0xFFFFFFFFL)) }
     var subtitleBgColor by remember { mutableLongStateOf(prefs.getLong("subtitle_bg_color", 0xBF000000L)) }
     var subtitlePosition by remember { mutableFloatStateOf(prefs.getFloat("subtitle_position", 0f)) }
@@ -215,7 +216,7 @@ fun NexaPlayerView(
         mutableStateOf(
             prefs.getBoolean(
                 "subtitle_background_enabled",
-                prefs.contains("subtitle_bg_color") && prefs.getLong("subtitle_bg_color", 0L) != 0L
+                true
             )
         )
     }
@@ -274,10 +275,13 @@ fun NexaPlayerView(
                 val client = OkHttpClient.Builder()
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(10, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
                     .build()
                 val reqBuilder = Request.Builder().url(cap.url!!)
                 reqBuilder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                 reqBuilder.header("Referer", "https://themoviebox.xyz")
+                reqBuilder.header("Accept", "*/*")
                 cap.requestHeaders?.forEach { (k, v) ->
                     reqBuilder.header(k, v)
                 }
@@ -462,9 +466,21 @@ fun NexaPlayerView(
 
     val isInPipMode = activity?.isInPictureInPictureMode == true
 
-    BackHandler(enabled = showSettingsDialog) {
-        showSettingsDialog = false
-        showControls = true
+    BackHandler(enabled = true) {
+        if (showSettingsDialog) {
+            showSettingsDialog = false
+            showControls = true
+        } else if (showHelpDialog) {
+            showHelpDialog = false
+            showControls = true
+        } else if (showCastDialog) {
+            showCastDialog = false
+            showControls = true
+        } else if (showControls) {
+            showControls = false
+        } else {
+            onBackClick()
+        }
     }
 
     Box(
@@ -483,6 +499,12 @@ fun NexaPlayerView(
                     Key.Back, Key.Escape -> {
                         if (showSettingsDialog) {
                             showSettingsDialog = false
+                            true
+                        } else if (showHelpDialog) {
+                            showHelpDialog = false
+                            true
+                        } else if (showCastDialog) {
+                            showCastDialog = false
                             true
                         } else if (showControls) {
                             showControls = false
@@ -774,6 +796,9 @@ private fun PlayerTextureView(
             }
         },
         update = { playerView ->
+            if (playerView.player != player) {
+                playerView.player = player
+            }
             playerView.resizeMode = resizeMode
         },
         modifier = Modifier.fillMaxSize()
@@ -1023,6 +1048,7 @@ private fun BoxScope.PlayerAutoNextOverlay(
     }
 
     var isDismissed by remember(seasonNumber, episodeNumber) { mutableStateOf(false) }
+    var hasTriggeredNext by remember(seasonNumber, episodeNumber) { mutableStateOf(false) }
     if (isDismissed) return
 
     val currentPosition = currentPositionState.value
@@ -1035,11 +1061,12 @@ private fun BoxScope.PlayerAutoNextOverlay(
     var countdownSeconds by remember { mutableIntStateOf(15) }
 
     LaunchedEffect(isNearEnd, remainingMs) {
-        if (isNearEnd) {
+        if (isNearEnd && !hasTriggeredNext) {
             val secs = (remainingMs / 1000L).toInt().coerceIn(1, 15)
             countdownSeconds = secs
             if (secs <= 1) {
-                delay(800L)
+                hasTriggeredNext = true
+                delay(300L)
                 onNextEpisodeClick()
             }
         }

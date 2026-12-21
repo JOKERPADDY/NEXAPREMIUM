@@ -89,6 +89,16 @@ fun VideoPlayerScreen(
     val currentCoverUrl by rememberUpdatedState(coverUrl)
     val currentInitialTitle by rememberUpdatedState(initialTitle)
 
+    val onBackPressedSafe = remember(onBackClick) {
+        var handled = false
+        {
+            if (!handled) {
+                handled = true
+                onBackClick()
+            }
+        }
+    }
+
     // Lock Orientation to Landscape & Hide System Bars for Immersive Landscape Playback
     DisposableEffect(Unit) {
         val activity = context as? Activity
@@ -110,12 +120,14 @@ fun VideoPlayerScreen(
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
             val stateVal = viewModel.uiState.value
             if (stateVal is PlayerUiState.Success) {
+                val pos = runCatching { player.currentPosition }.getOrDefault(0L)
+                val dur = runCatching { player.duration }.getOrDefault(0L)
                 viewModel.saveProgress(
                     detailPath = currentDetailPath,
                     title = resolvePlaybackTitle(stateVal.playbackData.title, currentInitialTitle, currentDetailPath),
                     coverUrl = currentCoverUrl,
-                    positionMs = player.currentPosition,
-                    durationMs = player.duration,
+                    positionMs = pos,
+                    durationMs = dur,
                     season = currentSeason,
                     episode = currentEpisode,
                     force = true
@@ -157,16 +169,20 @@ fun VideoPlayerScreen(
                         {
                             val nextSeason = season
                             val nextEpisode = episode + 1
+                            val pos = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
+                            val dur = runCatching { player.duration.coerceAtLeast(1L) }.getOrDefault(1L)
                             viewModel.saveProgress(
                                 detailPath = detailPath,
                                 title = title,
                                 coverUrl = coverUrl,
-                                positionMs = player.duration.coerceAtLeast(0L),
-                                durationMs = player.duration.coerceAtLeast(1L),
+                                positionMs = pos,
+                                durationMs = dur,
                                 season = season,
                                 episode = episode,
                                 force = true
                             )
+                            player.stop()
+                            player.clearMediaItems()
                             if (onNextEpisode != null) {
                                 onNextEpisode(nextSeason, nextEpisode)
                             } else {
@@ -181,16 +197,20 @@ fun VideoPlayerScreen(
                         {
                             val prevSeason = season
                             val prevEpisode = episode - 1
+                            val pos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+                            val dur = runCatching { player.duration.coerceAtLeast(1L) }.getOrDefault(1L)
                             viewModel.saveProgress(
                                 detailPath = detailPath,
                                 title = title,
                                 coverUrl = coverUrl,
-                                positionMs = player.currentPosition.coerceAtLeast(0L),
-                                durationMs = player.duration.coerceAtLeast(1L),
+                                positionMs = pos,
+                                durationMs = dur,
                                 season = season,
                                 episode = episode,
                                 force = true
                             )
+                            player.stop()
+                            player.clearMediaItems()
                             if (onPreviousEpisode != null) {
                                 onPreviousEpisode(prevSeason, prevEpisode)
                             } else {
@@ -207,7 +227,7 @@ fun VideoPlayerScreen(
                     seasonNumber = season,
                     episodeNumber = episode,
                     captions = state.captions,
-                    onBackClick = onBackClick,
+                    onBackClick = onBackPressedSafe,
                     onNextEpisodeClick = onNextEpisodeClick,
                     onPreviousEpisodeClick = onPreviousEpisodeClick,
                     onQualitySelected = { selectedSource ->
@@ -266,7 +286,7 @@ fun VideoPlayerScreen(
                     title = offlineTitle,
                     seasonNumber = season,
                     episodeNumber = episode,
-                    onBackClick = onBackClick,
+                    onBackClick = onBackPressedSafe,
                     onNextEpisodeClick = onOfflineNextEpisodeClick,
                     onPreviousEpisodeClick = onOfflinePreviousEpisodeClick,
                     initialPlaybackSpeed = defaultPlaybackSpeed,
@@ -287,7 +307,7 @@ fun VideoPlayerScreen(
                         onClick = { viewModel.loadPlayback(detailPath, season, episode, offlineOnly) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    FocusableButton(text = "Back", onClick = onBackClick, isPrimary = false)
+                    FocusableButton(text = "Back", onClick = onBackPressedSafe, isPrimary = false)
                 }
             }
         }

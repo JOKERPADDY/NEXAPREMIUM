@@ -31,9 +31,9 @@ import javax.inject.Singleton
 class AkSportsLiveProvider @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
-    private var activeHost: String = "https://streamed-pk-resolver-imr41z6jm-patricks2.vercel.app"
+    private var activeHost: String = "https://streamed-pk-resolver-nine.vercel.app"
     private val FALLBACK_HOSTS = listOf(
-        "https://streamed-pk-resolver-imr41z6jm-patricks2.vercel.app",
+        "https://streamed-pk-resolver-nine.vercel.app",
         "https://strmfree.st",
         "https://streamfree.top",
         "https://streamed.pk",
@@ -59,7 +59,7 @@ class AkSportsLiveProvider @Inject constructor(
     private val resolverStreamLocks = ConcurrentHashMap<String, Mutex>()
 
     companion object {
-        private const val STREAM_RESOLVER_URL = "https://streamed-pk-resolver-imr41z6jm-patricks2.vercel.app"
+        private const val STREAM_RESOLVER_URL = "https://streamed-pk-resolver-nine.vercel.app"
         private const val RESOLVER_STREAM_CACHE_TTL_MS = 60_000L
         private const val LIVE_WINDOW_AFTER_START_MS = 6 * 60 * 60 * 1000L
         private const val LIVE_WINDOW_BEFORE_START_MS = 15 * 60 * 1000L

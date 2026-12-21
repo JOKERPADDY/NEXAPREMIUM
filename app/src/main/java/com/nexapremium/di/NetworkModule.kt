@@ -19,7 +19,7 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
-    private const val BASE_URL = "https://movie-box-kv82.vercel.app/"
+    private const val BASE_URL = "https://movie-box-gray-iota.vercel.app/"
 
     @Provides
     @Singleton
@@ -31,7 +31,7 @@ object NetworkModule {
             override fun lookup(hostname: String): List<InetAddress> {
                 return try {
                     val addresses = Dns.SYSTEM.lookup(hostname)
-                    val isSinkholed = addresses.any { it.hostAddress.startsWith("64.29.") }
+                    val isSinkholed = addresses.any { it.hostAddress?.startsWith("64.29.") == true }
                     if (isSinkholed && hostname.contains("vercel.app")) {
                         listOf(InetAddress.getByName("76.76.21.21"))
                     } else {

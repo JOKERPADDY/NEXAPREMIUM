@@ -30,7 +30,8 @@ fun TabContentScreen(
     onItemClick: (String, String) -> Unit,
     onSectionClick: (String) -> Unit,
     onSportsClick: (String, String) -> Unit = { _, _ -> },
-    onContinueWatchingClick: (ContinueWatchingEntity) -> Unit = {}
+    onContinueWatchingClick: (ContinueWatchingEntity) -> Unit = {},
+    onOpenDetails: ((ContinueWatchingEntity) -> Unit)? = null
 ) {
     val viewModel: TabContentViewModel = hiltViewModel(
         key = tabName,
@@ -39,6 +40,17 @@ fun TabContentScreen(
     val uiState by viewModel.uiState.collectAsState()
     val continueWatchingViewModel: ContinueWatchingViewModel = hiltViewModel()
     val continueWatchingList by continueWatchingViewModel.continueWatchingList.collectAsState()
+
+    val filteredContinueWatching = when {
+        tabName.equals("recommended", ignoreCase = true) -> continueWatchingList
+        tabName.equals("movies", ignoreCase = true) -> continueWatchingList.filter {
+            it.subjectType.equals("movie", ignoreCase = true) || (it.seasonNumber == 0 && it.episodeNumber == 0)
+        }
+        tabName.equals("series", ignoreCase = true) -> continueWatchingList.filter {
+            it.subjectType.equals("series", ignoreCase = true) || it.seasonNumber > 0 || it.episodeNumber > 0
+        }
+        else -> emptyList()
+    }
 
     Box(
         modifier = Modifier
@@ -78,11 +90,12 @@ fun TabContentScreen(
                         }
                     }
 
-                    if (tabName.equals("recommended", ignoreCase = true) && continueWatchingList.isNotEmpty()) {
+                    if (filteredContinueWatching.isNotEmpty()) {
                         item(key = "continue_watching") {
                             ContinueWatchingCarousel(
-                                items = continueWatchingList,
+                                items = filteredContinueWatching,
                                 onItemClick = onContinueWatchingClick,
+                                onOpenDetails = onOpenDetails,
                                 onItemRemove = { item ->
                                     continueWatchingViewModel.remove(item.playbackKey)
                                 }

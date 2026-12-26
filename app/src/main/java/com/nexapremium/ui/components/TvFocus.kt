@@ -2,6 +2,7 @@ package com.nexapremium.ui.components
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,7 +26,9 @@ import androidx.compose.ui.unit.dp
 import com.nexapremium.core.ui.theme.PureWhite
 
 fun isTelevisionDevice(context: Context): Boolean =
-    context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+        Configuration.UI_MODE_TYPE_TELEVISION
 
 /** A clear outline for controls that can be reached with a TV remote. */
 @Composable

@@ -234,6 +234,18 @@ fun VideoPlayerScreen(
                         val pos = player.currentPosition
                         playerEngine.prepareSource(context, detailPath, selectedSource, pos)
                     },
+                    onPlaybackError = {
+                        playerEngine.prepareNextLowerQuality(
+                            context = context,
+                            detailPath = detailPath,
+                            sources = sources,
+                            currentPositionMs = player.currentPosition
+                        )
+                    },
+                    onRetryPlayback = {
+                        player.prepare()
+                        player.playWhenReady = true
+                    },
                     onProgressChanged = { pos, dur ->
                         viewModel.saveProgress(
                             detailPath = detailPath,

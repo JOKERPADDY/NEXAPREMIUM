@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -69,7 +70,7 @@ class NexaPlayerEngine @Inject constructor(
             .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -78,26 +79,30 @@ class NexaPlayerEngine @Inject constructor(
         if (exoPlayer == null) {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val isLowRamDevice = activityManager?.isLowRamDevice == true
-            val isTvDevice = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            val isTvDevice = isTelevisionDevice(context)
+            val memoryConstrainedDevice = isLowRamDevice || isTvDevice
             val renderersFactory = DefaultRenderersFactory(context.applicationContext)
                 .setEnableDecoderFallback(true)
 
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ if (isLowRamDevice) 15_000 else if (isTvDevice) 20_000 else 30_000,
-                    /* maxBufferMs = */ if (isLowRamDevice) 30_000 else if (isTvDevice) 45_000 else 60_000,
-                    /* bufferForPlaybackMs = */ if (isLowRamDevice) 2_500 else 3_000,
-                    /* bufferForPlaybackAfterRebufferMs = */ 5_000
+                    /* minBufferMs = */ if (memoryConstrainedDevice) 15_000 else 30_000,
+                    /* maxBufferMs = */ if (memoryConstrainedDevice) 30_000 else 60_000,
+                    /* bufferForPlaybackMs = */ if (memoryConstrainedDevice) 2_500 else 3_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ if (memoryConstrainedDevice) 3_500 else 5_000
                 )
-                .setPrioritizeTimeOverSizeThresholds(!isLowRamDevice)
-                .setBackBuffer(if (isLowRamDevice) 5_000 else if (isTvDevice) 10_000 else 30_000, true)
+                .setPrioritizeTimeOverSizeThresholds(!memoryConstrainedDevice)
+                .setBackBuffer(if (memoryConstrainedDevice) 5_000 else 30_000, true)
                 .apply {
-                    if (isLowRamDevice) setTargetBufferBytes(32 * 1024 * 1024)
+                    if (memoryConstrainedDevice) setTargetBufferBytes(32 * 1024 * 1024)
                 }
                 .build()
 
             val player = ExoPlayer.Builder(context.applicationContext, renderersFactory)
                 .setLoadControl(loadControl)
+                .apply {
+                    if (isTvDevice) setStuckBufferingDetectionTimeoutMs(30_000)
+                }
                 .build()
 
             val sessionIntent = Intent(context.applicationContext, MainActivity::class.java)
@@ -125,14 +130,13 @@ class NexaPlayerEngine @Inject constructor(
         sources: List<MediaSourceDto>,
         startPositionMs: Long = 0L
     ): String? {
-        val playableSources = sources.filter { !it.url.isNullOrBlank() }
+        val playableSources = sources.filter(::isSupportedVideoSource)
 
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val isLowRamDevice = activityManager?.isLowRamDevice == true
-        val isTvDevice = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val isTvDevice = isTelevisionDevice(context)
         val preferredMaxHeight = when {
-            isLowRamDevice -> 720
-            isTvDevice -> 1080
+            isLowRamDevice || isTvDevice -> 720
             else -> Int.MAX_VALUE
         }
         val preferredSources = playableSources.filter { source ->
@@ -150,6 +154,40 @@ class NexaPlayerEngine @Inject constructor(
         }
         return selectedSource?.effectiveQuality
     }
+
+    /** Retry a failed movie/episode at the next lower available quality. */
+    fun prepareNextLowerQuality(
+        context: Context,
+        detailPath: String,
+        sources: List<MediaSourceDto>,
+        currentPositionMs: Long
+    ): Boolean {
+        val currentUrl = exoPlayer?.currentMediaItem?.localConfiguration?.uri?.toString() ?: return false
+        val compatibleSources = sources.filter(::isSupportedVideoSource)
+        val currentSource = compatibleSources.firstOrNull { it.url == currentUrl } ?: return false
+        val currentHeight = resolutionHeight(currentSource)
+        val fallback = compatibleSources
+            .filter { it.url != currentUrl }
+            .filter { currentHeight == 0 || resolutionHeight(it) < currentHeight }
+            .maxByOrNull(::resolutionHeight)
+            ?: return false
+
+        prepareSource(context, detailPath, fallback, currentPositionMs)
+        return true
+    }
+
+    private fun isSupportedVideoSource(source: MediaSourceDto): Boolean {
+        val url = source.url.orEmpty()
+        val cleanUrl = url.substringBefore('?').substringBefore('#')
+        return url.isNotBlank() &&
+            !source.format.equals("DASH", ignoreCase = true) &&
+            !cleanUrl.endsWith(".mpd", ignoreCase = true)
+    }
+
+    private fun isTelevisionDevice(context: Context): Boolean =
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+            Configuration.UI_MODE_TYPE_TELEVISION
 
     private fun resolutionHeight(source: MediaSourceDto): Int {
         val label = (source.resolutions?.takeIf { it.isNotBlank() } ?: source.quality).orEmpty().uppercase()
@@ -197,9 +235,7 @@ class NexaPlayerEngine @Inject constructor(
         source.effectiveHeaders.let { headers.putAll(it) }
 
         // Guarantee User-Agent header is okhttp/4.11.0 as required by CDN bcdnxw.hakunaymatata.com
-        if (!headers.containsKey("User-Agent") || headers["User-Agent"].isNullOrBlank()) {
-            headers["User-Agent"] = "okhttp/4.11.0"
-        }
+        headers["User-Agent"] = "okhttp/4.11.0"
 
         val httpDataSourceFactory = OkHttpDataSource.Factory(mediaOkHttpClient)
             .setDefaultRequestProperties(headers)

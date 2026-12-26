@@ -8,13 +8,15 @@ fun RecommendedScreen(
     onItemClick: (String, String) -> Unit,
     onSectionClick: (String) -> Unit,
     onSportsClick: (String, String) -> Unit,
-    onContinueWatchingClick: (ContinueWatchingEntity) -> Unit
+    onContinueWatchingClick: (ContinueWatchingEntity) -> Unit,
+    onOpenDetails: ((ContinueWatchingEntity) -> Unit)? = null
 ) {
     TabContentScreen(
         tabName = "recommended",
         onItemClick = onItemClick,
         onSectionClick = onSectionClick,
         onSportsClick = onSportsClick,
-        onContinueWatchingClick = onContinueWatchingClick
+        onContinueWatchingClick = onContinueWatchingClick,
+        onOpenDetails = onOpenDetails
     )
 }

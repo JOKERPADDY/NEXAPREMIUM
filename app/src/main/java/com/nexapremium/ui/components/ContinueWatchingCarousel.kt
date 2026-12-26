@@ -33,6 +33,7 @@ fun ContinueWatchingCarousel(
     items: List<ContinueWatchingEntity>,
     onItemClick: (ContinueWatchingEntity) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDetails: ((ContinueWatchingEntity) -> Unit)? = null,
     onItemRemove: ((ContinueWatchingEntity) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
@@ -42,17 +43,15 @@ fun ContinueWatchingCarousel(
     val cardWidth = if (isLargeScreen) 160.dp else 107.dp
     val spacing = if (isLargeScreen) 16.dp else 8.dp
 
-    var itemToRemove by remember { mutableStateOf<ContinueWatchingEntity?>(null) }
+    var itemForOptions by remember { mutableStateOf<ContinueWatchingEntity?>(null) }
 
-    itemToRemove?.let { item ->
-        RemoveContinueWatchingDialog(
+    itemForOptions?.let { item ->
+        ContinueWatchingOptionsDialog(
             item = item,
-            onConfirm = {
-                onItemRemove?.invoke(item)
-            },
-            onDismiss = {
-                itemToRemove = null
-            }
+            onResume = onItemClick,
+            onViewDetails = onOpenDetails,
+            onRemove = { selected -> onItemRemove?.invoke(selected) },
+            onDismiss = { itemForOptions = null }
         )
     }
 
@@ -79,7 +78,7 @@ fun ContinueWatchingCarousel(
                             null
                         },
                         onClick = { onItemClick(item) },
-                        onLongClick = { itemToRemove = item },
+                        onLongClick = { itemForOptions = item },
                         aspectRatio = 0.71f,
                         showTitle = false,
                         modifier = Modifier.fillMaxWidth()

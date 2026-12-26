@@ -375,6 +375,7 @@ fun NexaPlayerView(
     val onPlaybackEndedState by rememberUpdatedState(onPlaybackEnded)
     val onPlaybackErrorState by rememberUpdatedState(onPlaybackError)
     val onRetryPlaybackState by rememberUpdatedState(onRetryPlayback)
+    val onProgressChangedState by rememberUpdatedState(onProgressChanged)
 
     LaunchedEffect(player, initialPlaybackSpeed) {
         currentSpeed = initialPlaybackSpeed
@@ -402,10 +403,6 @@ fun NexaPlayerView(
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     player.seekToDefaultPosition()
                     player.prepare()
-                    playerError = null
-                    return
-                }
-                if (player.isPlaying || player.playbackState == Player.STATE_READY) {
                     playerError = null
                     return
                 }
@@ -448,13 +445,23 @@ fun NexaPlayerView(
     }
 
     LaunchedEffect(player) {
+        var lastProgressCallbackAt = 0L
         while (true) {
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(1L)
-            currentPositionState.longValue = pos
-            duration = dur
-            onProgressChanged?.invoke(pos, dur)
-            delay(250L)
+            if (currentPositionState.longValue != pos) {
+                currentPositionState.longValue = pos
+            }
+            if (duration != dur) {
+                duration = dur
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastProgressCallbackAt >= 5_000L) {
+                onProgressChangedState?.invoke(pos, dur)
+                lastProgressCallbackAt = now
+            }
+            delay(500L)
         }
     }
 
@@ -606,7 +613,7 @@ fun NexaPlayerView(
                 )
             }
     ) {
-        PlayerTextureView(player = player, resizeMode = resizeMode)
+        PlayerVideoSurface(player = player, resizeMode = resizeMode)
 
         if (!isInPipMode) {
             PlayerGestureToast(gestureValue = gestureValue)
@@ -779,13 +786,18 @@ fun NexaPlayerView(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun PlayerTextureView(
+private fun PlayerVideoSurface(
     player: ExoPlayer,
     resizeMode: Int
 ) {
+    val context = LocalContext.current
+    val playerViewLayout = remember(context) {
+        if (isTelevisionDevice(context)) R.layout.player_view_surface else R.layout.player_view_texture
+    }
+
     AndroidView(
         factory = { ctx ->
-            (LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null, false) as PlayerView).apply {
+            (LayoutInflater.from(ctx).inflate(playerViewLayout, null, false) as PlayerView).apply {
                 this.player = player
                 useController = false
                 this.resizeMode = resizeMode

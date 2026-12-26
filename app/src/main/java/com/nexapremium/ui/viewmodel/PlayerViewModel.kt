@@ -77,10 +77,15 @@ class PlayerViewModel @Inject constructor(
                 .onSuccess { response ->
                     val playbackData = response.playbackData
                     val sources = playbackData.playableSources
+                    // Verify that requested episode wasn't out-of-bounds (which falls back to episode 1 on backend)
+                    if (season > 0 && episode > 0 && response.episode != null && response.episode != episode) {
+                        _uiState.value = PlayerUiState.Error("No further episodes available in this season")
+                        return@onSuccess
+                    }
                     if (sources.isNotEmpty()) {
                         val saved = localDatabaseRepository.getContinueWatching(detailPath, season, episode)
                         val resumePosition = saved?.positionMs?.takeIf {
-                            it > 0L && (saved.durationMs <= 0L || saved.durationMs - it > 30_000L)
+                            it > 0L && (saved.durationMs <= 0L || (saved.durationMs - it > 30_000L && it.toFloat() / saved.durationMs < 0.95f))
                         } ?: 0L
                         _uiState.value = PlayerUiState.Success(playbackData = playbackData, resumePositionMs = resumePosition)
                         val targetStreamId = playbackData.streamId ?: sources.firstOrNull()?.id
@@ -142,17 +147,27 @@ class PlayerViewModel @Inject constructor(
         ) {
             return
         }
-        lastSavedPlaybackKey = playbackKey
-        lastSavedTimeMs = now
-        lastSavedPositionMs = positionMs
 
         viewModelScope.launch {
-            if (positionMs >= durationMs - 30_000L) {
+            val progressRatio = positionMs.toFloat() / durationMs.coerceAtLeast(1L)
+            // Auto-removal: content reached >95% completion or within last 30s
+            if (positionMs >= durationMs - 30_000L || progressRatio >= 0.95f) {
                 localDatabaseRepository.removeContinueWatching(detailPath, season, episode)
                 return@launch
             }
+
+            // Minimum threshold check: require at least 10s or 2% watched for new items
+            val existing = localDatabaseRepository.getContinueWatching(detailPath, season, episode)
+            if (existing == null && positionMs < 10_000L && progressRatio < 0.02f) {
+                return@launch
+            }
+
+            lastSavedPlaybackKey = playbackKey
+            lastSavedTimeMs = now
+            lastSavedPositionMs = positionMs
+
             val entity = ContinueWatchingEntity(
-                playbackKey = ContinueWatchingEntity.playbackKey(detailPath, season, episode),
+                playbackKey = playbackKey,
                 detailPath = detailPath,
                 title = title,
                 coverUrl = coverUrl,

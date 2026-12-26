@@ -22,8 +22,21 @@ class LocalDatabaseRepository @Inject constructor(
     fun getContinueWatchingFlow(): Flow<List<ContinueWatchingEntity>> =
         continueWatchingDao.getAllContinueWatching()
 
-    suspend fun saveContinueWatching(item: ContinueWatchingEntity) =
-        continueWatchingDao.upsert(item)
+    suspend fun saveContinueWatching(item: ContinueWatchingEntity) {
+        val existing = continueWatchingDao.getByPlaybackKey(item.playbackKey)
+        val finalCoverUrl = item.coverUrl.ifBlank {
+            existing?.coverUrl ?: ""
+        }
+        val finalTitle = item.title.ifBlank {
+            existing?.title ?: ""
+        }
+        val updatedItem = item.copy(
+            coverUrl = finalCoverUrl,
+            title = finalTitle,
+            subjectType = item.subjectType.ifBlank { existing?.subjectType ?: "movie" }
+        )
+        continueWatchingDao.upsert(updatedItem)
+    }
 
     suspend fun removeContinueWatching(playbackKey: String) =
         continueWatchingDao.deleteByPlaybackKey(playbackKey)

@@ -32,7 +32,10 @@ data class PlaybackDataDto(
 
     val playableSources: List<MediaSourceDto>
         get() = effectiveSources.filter { source ->
-            !source.url.isNullOrBlank()
+            val cleanUrl = source.url.orEmpty().substringBefore('?').substringBefore('#')
+            !source.url.isNullOrBlank() &&
+                !source.format.equals("DASH", ignoreCase = true) &&
+                !cleanUrl.endsWith(".mpd", ignoreCase = true)
         }
 }
 

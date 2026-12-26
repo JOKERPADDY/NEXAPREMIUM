@@ -26,26 +26,29 @@ import androidx.compose.ui.Alignment
 import com.nexapremium.core.ui.theme.*
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.nexapremium.ui.components.FocusableCard
-import com.nexapremium.ui.components.RemoveContinueWatchingDialog
+import com.nexapremium.ui.components.ContinueWatchingOptionsDialog
 import com.nexapremium.ui.viewmodel.ContinueWatchingViewModel
 import com.nexapremium.data.db.entity.ContinueWatchingEntity
 
 @Composable
 fun ContinueWatchingScreen(
     onItemClick: (ContinueWatchingEntity) -> Unit,
+    onOpenDetails: ((ContinueWatchingEntity) -> Unit)? = null,
     viewModel: ContinueWatchingViewModel = hiltViewModel()
 ) {
     val continueWatchingList by viewModel.continueWatchingList.collectAsState()
-    var itemToRemove by remember { mutableStateOf<ContinueWatchingEntity?>(null) }
+    var itemForOptions by remember { mutableStateOf<ContinueWatchingEntity?>(null) }
 
-    itemToRemove?.let { item ->
-        RemoveContinueWatchingDialog(
+    itemForOptions?.let { item ->
+        ContinueWatchingOptionsDialog(
             item = item,
-            onConfirm = {
-                viewModel.remove(item.playbackKey)
+            onResume = onItemClick,
+            onViewDetails = onOpenDetails,
+            onRemove = { selected ->
+                viewModel.remove(selected.playbackKey)
             },
             onDismiss = {
-                itemToRemove = null
+                itemForOptions = null
             }
         )
     }
@@ -81,10 +84,10 @@ fun ContinueWatchingScreen(
                             aspectRatio = 0.71f,
                             showTitle = false,
                             onClick = { onItemClick(item) },
-                            onLongClick = { itemToRemove = item }
+                            onLongClick = { itemForOptions = item }
                         )
                         IconButton(
-                            onClick = { itemToRemove = item },
+                            onClick = { itemForOptions = item },
                             modifier = Modifier.align(Alignment.TopEnd).size(36.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Remove from Continue Watching", tint = PureWhite)

@@ -43,22 +43,35 @@ fun NexaNavHost(
             navController.navigate(Screen.SectionItems.createRoute(title))
         }
 
+        val onContinueWatchingClick: (com.nexapremium.data.db.entity.ContinueWatchingEntity) -> Unit = { item ->
+            navController.navigate(
+                Screen.Player.createRoute(
+                    item.detailPath,
+                    item.seasonNumber,
+                    item.episodeNumber,
+                    coverUrl = item.coverUrl,
+                    title = item.title
+                )
+            )
+        }
+
+        val onOpenDetails: (com.nexapremium.data.db.entity.ContinueWatchingEntity) -> Unit = { item ->
+            val isSeries = item.subjectType.equals("series", ignoreCase = true) ||
+                item.seasonNumber > 0 || item.episodeNumber > 0
+            if (isSeries) {
+                navController.navigate(Screen.SeriesDetail.createRoute(item.detailPath))
+            } else {
+                navController.navigate(Screen.MovieDetail.createRoute(item.detailPath))
+            }
+        }
+
         composable(Screen.Recommended.route) {
             RecommendedScreen(
                 onItemClick = onItemClick,
                 onSectionClick = onSectionClick,
                 onSportsClick = { id, title -> navController.navigate(Screen.SportsPlayer.createRoute(id, title)) },
-                onContinueWatchingClick = { item ->
-                    navController.navigate(
-                        Screen.Player.createRoute(
-                            item.detailPath,
-                            item.seasonNumber,
-                            item.episodeNumber,
-                            coverUrl = item.coverUrl,
-                            title = item.title
-                        )
-                    )
-                }
+                onContinueWatchingClick = onContinueWatchingClick,
+                onOpenDetails = onOpenDetails
             )
         }
 
@@ -119,11 +132,21 @@ fun NexaNavHost(
         }
 
         composable(Screen.Movies.route) {
-            MoviesScreen(onMovieClick = onItemClick, onSectionClick = onSectionClick)
+            MoviesScreen(
+                onMovieClick = onItemClick,
+                onSectionClick = onSectionClick,
+                onContinueWatchingClick = onContinueWatchingClick,
+                onOpenDetails = onOpenDetails
+            )
         }
 
         composable(Screen.Series.route) {
-            SeriesScreen(onSeriesClick = onItemClick, onSectionClick = onSectionClick)
+            SeriesScreen(
+                onSeriesClick = onItemClick,
+                onSectionClick = onSectionClick,
+                onContinueWatchingClick = onContinueWatchingClick,
+                onOpenDetails = onOpenDetails
+            )
         }
 
         composable(Screen.Kids.route) {
@@ -155,17 +178,8 @@ fun NexaNavHost(
 
         composable(Screen.ContinueWatching.route) {
             ContinueWatchingScreen(
-                onItemClick = { item ->
-                    navController.navigate(
-                        Screen.Player.createRoute(
-                            item.detailPath,
-                            item.seasonNumber,
-                            item.episodeNumber,
-                            coverUrl = item.coverUrl,
-                            title = item.title
-                        )
-                    )
-                }
+                onItemClick = onContinueWatchingClick,
+                onOpenDetails = onOpenDetails
             )
         }
 
